@@ -166,8 +166,9 @@ def make_method_scores_note_html(confidence: float, num_models: int) -> str:
     if num_models == 1:
         return make_model_scores_note_html(confidence)
     return _make_note_lines_html(
-        f"Below each value: its {_make_interval_link_html(confidence)}. In the rows of the seeds,"
-        f" it does not cover the variation between seeds. {_make_shading_note('column')}")
+        f"Below each value: its {_make_interval_link_html(confidence)}. The interval of the mean"
+        f" includes the variation between seeds, and the intervals of single seeds do not."
+        f" {_make_shading_note('column')}")
 
 
 def _is_single_model(row: MethodScores) -> bool:
@@ -560,7 +561,7 @@ def _make_label_count_note(split: str,
         *hidden_headers, last_hidden_header = (c.header for c in _LABEL_COUNT_COLUMNS
                                                if c.reveals_classes)
         note += (f" {', '.join(hidden_headers)} and {last_hidden_header} are hidden, since the"
-                 f" labels of the {html.escape(split)} split are protected.")
+                 f" labels of the {html.escape(split)} split are private.")
     return note
 
 

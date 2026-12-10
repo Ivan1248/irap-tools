@@ -23,7 +23,7 @@ from ..components.formatting import (
     make_truncated_name_html,
     make_unscored_files_html,
 )
-from ..components.models_table import make_models_table_html
+from ..components.models_table import MODELS_TABLE_LEGEND, make_models_table_html
 from ..components.native_controls import (
     create_native_button,
     create_native_input,
@@ -235,7 +235,7 @@ class _MethodPage:
                                         placeholder="none", size=40)
                 create_native_text_form(
                     create_native_textarea,
-                    "Description (Markdown, for all models; the tables show its first line)",
+                    "Description (Markdown, the tables show the first line)",
                     self.snapshot.group.description, "Save description",
                     on_description_saved, placeholder="none")
                 self._create_training_data_form(lambda: status_label)
@@ -289,8 +289,7 @@ class _MethodPage:
 
         with ui.element("section").classes("panel"):
             ui.label("Models").classes("section-title")
-            ui.label("A ✓ opens the Model page with the scores of the split's prediction"
-                     " file.").classes("muted")
+            ui.label(MODELS_TABLE_LEGEND).classes("muted")
             show_models()
         self.refreshes.append(show_models.refresh)
 

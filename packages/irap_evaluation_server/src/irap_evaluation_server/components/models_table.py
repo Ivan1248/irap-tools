@@ -32,6 +32,11 @@ _SUMMARY_NUMBER_COLUMNS = ("Segments", "Attributes")
 #: (`method_ranking.describe_split_use` for marks without it).
 _SPLIT_USE_MARKS: dict[ie.SplitUse, str] = {"training": "training", "early_stopping": "early stop",
                                             "unknown": "unknown", "held_out": ""}
+#: The legend of the cells of the split columns, shown with the table.
+MODELS_TABLE_LEGEND = ("✓: the model has a prediction file of the split. Hover over it for the"
+                       " file's details, or click it for the file's scores. A mark under a ✓,"
+                       " e.g. 'training', says that the model used the split or may have used"
+                       " it.")
 
 
 def _make_submission_cell_html(summary: ModelSummary, split: str) -> str:

@@ -19,6 +19,7 @@ from ..components.ensemble_form import EnsembleForm
 from ..components.formatting import make_code_spans_html
 from ..components.models_table import (
     MODEL_CHECKBOX_CHANGE_HANDLER,
+    MODELS_TABLE_LEGEND,
     make_check_models_js,
     make_models_table_html,
 )
@@ -239,12 +240,11 @@ def _create_upload_form(archive: ModelArchive,
     with ui.element("section").classes("panel"):
         ui.label(_UPLOAD_FORM_TITLE).classes("section-title")
         ui.html(make_code_spans_html(
-            "A `.predictions.parquet` file in the `irap_evaluation` format, whose header gives"
-            " the dataset, split, method, seed and training splits, or a `.zip` archive with"
-            " one such file per split of one model, stored only if all are accepted. A file"
-            " without a seed needs one in the Seed field, also for a method's only model. A file"
-            " of a split that the model already has replaces its file, which is deleted"
-            " permanently."),
+            "A prediction file (`.predictions.parquet`), or a `.zip` archive with one file per"
+            " split of one model. The file header names the dataset, split, method and seed. A"
+            " file without a seed needs one in the Seed field. A file of a split that the model"
+            " already has replaces its file, which is deleted permanently. An archive is stored"
+            " only if all its files are accepted."),
             sanitize=False).classes("muted")
         with ui.element("div").classes("form-row"):
             create_file_upload_input("File", UPLOAD_PATH, ".parquet,.zip",
@@ -445,8 +445,5 @@ def register_models_pages(archive: ModelArchive,
                                              ).classes("model-selection")
                         create_native_button("Unselect shown", lambda: select_shown(False)
                                              ).classes("model-selection")
-                ui.label("A method name opens the Method page with the scores of all its models."
-                         " A ✓ opens the Model page with the scores of the split's prediction file."
-                         " Hover over it for the file details. Below it: whether the model used"
-                         " the split for training or early stopping.").classes("muted")
+                ui.label(MODELS_TABLE_LEGEND).classes("muted")
                 show_tables()
