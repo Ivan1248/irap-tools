@@ -10,7 +10,7 @@ A web app that stores model predictions, scores them, and compares, analyses and
 | Method | `/methods?dataset=<dataset>&method=<method>` | A method's models, the scores of their mean and of each model, its display name and description, and the actions of its models. Method names in the tables link to it. |
 | Analysis | `/analysis` | A model's predictions for one attribute, optionally compared with a second model: confusion matrix, class analysis, review curve, map, segment details, and candidate labeling errors with label reviews. |
 | Methodology | `/methodology` | How prediction files are scored and how to read the score tables. The notes below the tables link to its sections. |
-| Datasets | `/datasets` | The [dataset downloads](#dataset-downloads) of the account, its download tokens, and for admins the logs. Signed-in accounts only. |
+| Datasets | `/datasets` | The statistics of a dataset on the full set or the reference set: its splits, the labels of the attributes of a split, and the classes of an attribute in each split. The class statistics of a private split only for accounts with full access to the dataset. Below them, the [dataset download](#dataset-downloads) for signed-in accounts, their download tokens, and for admins the logs. |
 | Action log | `/actions` | All changes, with the name of the user. Writers only. |
 | Accounts | `/accounts` | The accounts, their permissions and their download grants. Admins only, in the Admin menu. |
 | Shown metrics | `/shown-metrics` | The attribute averages and totals that the pages show. Admins only, in the Admin menu. |

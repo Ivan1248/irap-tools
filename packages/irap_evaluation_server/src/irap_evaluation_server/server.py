@@ -135,7 +135,8 @@ def main(argv: list[str] | None = None) -> None:
     for dataset in () if catalog is None else catalog.offered_datasets:
         if (problem := catalog.describe_problem(dataset)) is not None:
             print(f"The download of {dataset} is not served: {problem}")
-    register_datasets_page(catalog, download_access, sessions, config.is_served_over_https)
+    register_datasets_page(dataset_contexts, catalog, download_access, sessions,
+                           config.is_served_over_https)
     register_sign_in_pages(sessions)
     register_accounts_page(sessions, download_access,
                            {n: c.config.download_levels for n, c in dataset_contexts.items()

@@ -17,6 +17,7 @@ from irap_data.metadata import (
 )
 
 from .config import DEFAULT_PRIVATE_SPLITS, DatasetConfig
+from .dataset_statistics import EvaluationSetStatistics, compute_evaluation_set_statistics
 
 #: The names of the evaluation sets that a submission can be scored on.
 EVALUATION_SET_NAMES = (*ie.SHARED_EVALUATION_SET_NAMES, ie.MODEL_COMPATIBLE_SET_NAME)
@@ -71,10 +72,14 @@ class DatasetContext:
     _model_compatible_set_cache: dict[tuple[str, tuple[int, ...], tuple[int, ...]],
                                       ie.EvaluationSet] = dc.field(
         default_factory=dict, init=False, repr=False)
-    #: Held while a set is computed, so that concurrent first uses compute it once. Cached sets
-    #: are read without it, so that a page does not wait for the computation of another set.
-    _cache_lock: threading.Lock = dc.field(default_factory=threading.Lock, init=False,
-                                           repr=False)
+    #: (split, shared set name) -> the statistics of the set.
+    _statistics_cache: dict[tuple[str, str], EvaluationSetStatistics] = dc.field(
+        default_factory=dict, init=False, repr=False)
+    #: Held while a cached value is computed, so that concurrent first uses compute it once.
+    #: Cached values are read without it, so that a page does not wait for the computation of
+    #: another value. Reentrant, so that a computation can use another cached value.
+    _cache_lock: threading.RLock = dc.field(default_factory=threading.RLock, init=False,
+                                            repr=False)
 
     @property
     def split_names(self) -> tuple[str, ...]:
@@ -87,10 +92,14 @@ class DatasetContext:
         return split in self.private_splits
 
     @property
+    def labeled_splits(self) -> tuple[str, ...]:
+        """The splits that have labels, all but the unlabeled splits."""
+        return tuple(s for s in self.metadata.splits if not is_unlabeled_split(s))
+
+    @property
     def public_labeled_splits(self) -> tuple[str, ...]:
         """The splits of the Analysis page: those that are public and have labels."""
-        return tuple(s for s in self.metadata.splits
-                     if not self.is_private_split(s) and not is_unlabeled_split(s))
+        return tuple(s for s in self.labeled_splits if not self.is_private_split(s))
 
     @functools.cached_property
     def _segment_id_to_split(self) -> dict[str, str]:
@@ -136,6 +145,21 @@ class DatasetContext:
     def count_shared_evaluation_set_segments(self, split: str) -> dict[str, int]:
         """Return the number of segments of each shared evaluation set of a split, by name."""
         return {n: s.num_segments for n, s in self.get_shared_evaluation_sets(split).items()}
+
+    def get_evaluation_set_statistics(self, split: str,
+                                      set_name: str) -> EvaluationSetStatistics:
+        """Return the statistics of a shared evaluation set of a split
+        (`dataset_statistics.compute_evaluation_set_statistics`), computed on first use.
+
+        Raises:
+            ValueError: If the dataset has no such split.
+            KeyError: If `set_name` is not in `irap_evaluation.SHARED_EVALUATION_SET_NAMES`.
+        """
+        return self._get_cached(
+            self._statistics_cache, (split, set_name), split,
+            lambda: compute_evaluation_set_statistics(
+                self.get_shared_evaluation_sets(split)[set_name],
+                self.metadata.segment_id_to_road_data))
 
     def get_model_compatible_set(self, split: str, context_offsets: T.Sequence[int],
                                  in_split_offsets: T.Sequence[int]) -> ie.EvaluationSet:

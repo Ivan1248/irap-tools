@@ -46,7 +46,7 @@ from .formatting import (
     make_title_attribute,
     make_truncated_name_html,
 )
-from .routes import get_methodology_section_path
+from .routes import get_datasets_page_path, get_methodology_section_path
 from .row_sorting import (
     RowSorting,
     SortColumn,
@@ -92,6 +92,12 @@ class ScoresScope:
 
     def make_model_link_html(self, model_id: int, text: str) -> str:
         return make_model_link_html(model_id, text, self.split, self.attributes_query)
+
+    def make_attribute_link_html(self, attribute: str) -> str:
+        """Make a link to the class statistics of an attribute in the split, on the Datasets
+        page, with the attribute as its escaped text."""
+        return make_link_html(get_datasets_page_path(self.dataset, self.split,
+                                                     attribute=attribute), attribute)
 
 
 def select_aggregate_value(metric_name: str) -> ValueSelector:
@@ -652,7 +658,8 @@ def make_per_attribute_table_html(
             rows, row_resamples, select_attribute_value(metric_name, attribute), metric_name,
             confidence, is_tested=is_tested, comparisons=comparisons,
             notes=["not predicted" if attribute in r.missing_attributes else "" for r in rows])
-        html_rows.append(f"<tr><td>{html.escape(attribute)}</td>{label_count_cells}"
+        html_rows.append(f"<tr><td>{scope.make_attribute_link_html(attribute)}</td>"
+                         f"{label_count_cells}"
                          f"{''.join(cells)}</tr>")
     label_count_headers = "".join(
         sorting.make_column_header_html(html.escape(c.header), c.title,

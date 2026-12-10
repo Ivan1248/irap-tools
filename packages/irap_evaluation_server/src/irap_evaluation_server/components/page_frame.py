@@ -27,7 +27,8 @@ from .routes import (
 
 #: (Title, path) of the pages in the navigation of everyone, also of visitors.
 NAVIGATION_PAGES = (("Scores", SCORES_PAGE_PATH), ("Analysis", ANALYSIS_PAGE_PATH),
-                    ("Models", MODELS_PAGE_PATH), ("Methodology", METHODOLOGY_PAGE_PATH))
+                    ("Models", MODELS_PAGE_PATH), ("Datasets", DATASETS_PAGE_PATH),
+                    ("Methodology", METHODOLOGY_PAGE_PATH))
 #: (Title, path) of the pages in the Admin menu of the navigation, which only admins see.
 ADMIN_PAGES = (("Accounts", ACCOUNTS_PAGE_PATH), ("Shown metrics", SHOWN_METRICS_PAGE_PATH))
 
@@ -100,7 +101,6 @@ def create_page_frame(current_path: str, account: Account | None,
     ui.query(".nicegui-content").classes(
         "p-0 gap-0 " + ("h-screen" if fills_window else "min-h-screen"))
     pages = (NAVIGATION_PAGES
-             + ((("Datasets", DATASETS_PAGE_PATH),) if account is not None else ())
              + ((("Action log", ACTION_LOG_PAGE_PATH),) if can_write(account) else ()))
     with ui.element("header").classes("top-bar w-full"):
         ui.label("iRAP evaluation").classes("title")

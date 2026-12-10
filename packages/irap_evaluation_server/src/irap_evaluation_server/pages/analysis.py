@@ -72,12 +72,14 @@ from ..components.routes import (
     ATTRIBUTE_PARAMETER,
     LABEL_REVIEWS_DOWNLOAD_PATH,
     SEGMENT_IMAGE_PATH,
+    get_datasets_page_path,
     get_label_reviews_download_path,
     get_methodology_section_path,
     get_segment_image_path,
 )
 from ..components.row_sorting import SORT_CLICK_JS_HANDLER
 from ..components.score_tables import format_optional_metric_value
+from ..components.selectable_rows import create_selectable_rows
 from ..database import NotFoundError, get_utc_now
 from ..datasets import DatasetContext
 from ..image_previews import make_image_preview
@@ -459,6 +461,9 @@ class _AnalysisPage:
         self.outcomes: AttributeOutcomes | None = None
         #: The segments of the selected cell (`select_cell_segments`), None without a cell.
         self.cell_segments: np.ndarray | None = None
+        #: The link to the class statistics of the attribute, None while the attribute picker
+        #: has no attributes.
+        self.attribute_statistics_link: ui.link | None = None
         self.label_reviews = label_reviews
         self.sessions = sessions
         self.can_review = can_write(sessions.get_account())
@@ -541,13 +546,11 @@ class _AnalysisPage:
         with self.panels["classes"]:
             ui.label("Model A's scores on each labeled class of the attributes that it predicts."
                      " Click a class to list its missed segments.").classes("muted")
-            # A click on a header sorts the classes, and a click on a row selects its class.
-            with ui.element("div").on("click", lambda e: self._on_class_sort_changed(e.args),
-                                      js_handler=SORT_CLICK_JS_HANDLER):
-                self.class_analysis_html = ui.html("", sanitize=False).classes(
-                    "selectable-rows").on(
-                    "click", lambda e: self._on_class_clicked(int(e.args)),
-                    js_handler=make_data_click_js_handler("data-class-row"))
+            # A click on a header sorts the classes, and a selected row selects its class.
+            self.class_analysis_html = create_selectable_rows(
+                "data-class-row", lambda index: self._on_class_clicked(int(index))).on(
+                "click", lambda e: self._on_class_sort_changed(e.args),
+                js_handler=SORT_CLICK_JS_HANDLER)
             _create_discrimination_note()
         with self.panels["curve"]:
             ui.label("The scores after a proportion of the segments is reviewed, least confident"
@@ -644,7 +647,15 @@ class _AnalysisPage:
         """List the options of the Attribute select (`select_attribute_options`)."""
         return select_attribute_options(self.attribute_filter.subset, self.model_a.scored)
 
+    def _get_attribute_statistics_path(self) -> str:
+        """Return the path of the class statistics of the attribute in the split, on the
+        Datasets page, on the evaluation set of the page if the statistics have it."""
+        return get_datasets_page_path(self.view.dataset, self.view.split,
+                                      self.evaluation_set.name,
+                                      attribute=self.view.attribute_name)
+
     def _show_attribute_picker(self) -> None:
+        self.attribute_statistics_link = None
         attributes = self._list_attribute_options()
         if not attributes:
             ui.label("Select at least one attribute that model A is scored on.").classes("error")
@@ -654,6 +665,8 @@ class _AnalysisPage:
             "Attribute",
             {a: f"{a} · {_describe_attribute_scores(role_models, a)}" for a in attributes},
             self.view.attribute_name, self._on_attribute_changed)
+        self.attribute_statistics_link = ui.link("Class statistics of the attribute",
+                                                 self._get_attribute_statistics_path())
         unlabeled = [a for a, n in self.evaluation_set.attr_to_num_labeled.items() if n == 0]
         if unlabeled:
             names = html.escape(", ".join(unlabeled))
@@ -677,6 +690,9 @@ class _AnalysisPage:
                 B, which the matrix, the class table and the cell do not depend on.
         """
         attribute = self.view.attribute_name
+        if self.attribute_statistics_link is not None:
+            self.attribute_statistics_link.props["href"] = self._get_attribute_statistics_path()
+            self.attribute_statistics_link.update()
         self.outcomes = compute_attribute_outcomes(
             self.model_a.aligned, attribute,
             None if self.model_b is None else self.model_b.aligned)

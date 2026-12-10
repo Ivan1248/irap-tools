@@ -5,8 +5,9 @@ matrix cell or the missed segments of a class, and the details of a segment (see
 
 The matrix, the tables of the classes of all attributes and of the labeling errors, the segment
 list and the classes of a segment are single HTML elements with `data-cell`, `data-class-row`,
-`data-label-error-row`, `data-segment` and `data-correction-code` attributes for one delegated click
-handler each, since hundreds of NiceGUI elements would be slow.
+`data-label-error-row`, `data-segment` and `data-correction-code` attributes for one delegated
+handler each (`selectable_rows` for the rows of classes and labeling errors), since hundreds of
+NiceGUI elements would be slow.
 """
 
 import dataclasses as dc
@@ -408,8 +409,8 @@ def make_label_error_table_html(candidates: T.Sequence[LabelErrorCandidate],
     class that each model predicts with its probability, and the correction of the label if a
     listed label has one.
 
-    The rows have a `data-label-error-row` attribute with the rank of the candidate, for a click
-    handler.
+    The rows have a `data-label-error-row` attribute with the rank of the candidate, for
+    selecting them (`selectable_rows`).
 
     Args:
         candidates: Of the models of the page (`label_errors.LabelErrorRanking.get_candidates`),

@@ -295,7 +295,7 @@ def test_per_attribute_table_sorts_the_attributes_by_a_column():
             [row], {}, 0.95, ie.get_attribute_average_name(metric_name),
             ScoresScope(DATASET, "val", ()),
             attribute_to_label_counts, shows_class_counts, attribute_sort=attribute_sort)
-        return re.findall(r"<tr><td>(\w)</td>", table)  # Without the Average row.
+        return re.findall(r"<tr><td><a [^>]*>(\w)</a></td>", table)  # Without the Average row.
 
     assert get_attribute_order("") == attributes
     # A method: worst first, then best first.

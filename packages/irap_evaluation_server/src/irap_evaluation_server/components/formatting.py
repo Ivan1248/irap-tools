@@ -167,20 +167,33 @@ def make_title_attribute(title: str) -> str:
     return f' title="{html.escape(title)}"' if title else ""
 
 
-def make_header_cell_html(text: str, is_number: bool = False, title: str = "") -> str:
+def make_header_cell_html(text: str, is_number: bool = False, title: str = "", *,
+                          num_columns: int = 1, num_rows: int = 1) -> str:
     """Make a `<th>` of an escaped text, right-aligned like the cells if it is the header of
     `number` cells.
 
     Args:
         title: The tooltip, e.g. a description of a metric, or '' for none.
+        num_columns: The number of columns that it spans, e.g. those of a column group in a
+            header of several rows (`make_table_html_from_header_rows`).
+        num_rows: The number of header rows that it spans.
     """
-    class_attribute = ' class="number"' if is_number else ""
-    return f"<th{class_attribute}{make_title_attribute(title)}>{html.escape(text)}</th>"
+    attributes = ((' class="number"' if is_number else "")
+                  + (f' colspan="{num_columns}"' if num_columns > 1 else "")
+                  + (f' rowspan="{num_rows}"' if num_rows > 1 else ""))
+    return f"<th{attributes}{make_title_attribute(title)}>{html.escape(text)}</th>"
 
 
 def make_table_html_from_header(header_html: str, rows: T.Sequence[str]) -> str:
     """Make a `data-table` (`styles.css`) of `<th>` header cells and `<tr>` rows."""
-    return (f'<table class="data-table"><thead><tr>{header_html}</tr></thead>'
+    return make_table_html_from_header_rows([header_html], rows)
+
+
+def make_table_html_from_header_rows(header_rows_html: T.Sequence[str],
+                                     rows: T.Sequence[str]) -> str:
+    """Make a `data-table` (`styles.css`) of header rows of `<th>` cells and `<tr>` rows."""
+    header_html = "".join(f"<tr>{h}</tr>" for h in header_rows_html)
+    return (f'<table class="data-table"><thead>{header_html}</thead>'
             f'<tbody>{"".join(rows)}</tbody></table>')
 
 

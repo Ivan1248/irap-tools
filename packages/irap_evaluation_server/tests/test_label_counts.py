@@ -77,7 +77,7 @@ def _make_per_attribute_table_html(worker, dataset_contexts, evaluation_set, sho
 
 
 def _get_attribute_row_html(table_html, attribute):
-    start = table_html.index(f"<tr><td>{attribute}</td>")
+    start = table_html.index(f">{attribute}</a></td>")
     return table_html[start:table_html.index("</tr>", start)]
 
 
