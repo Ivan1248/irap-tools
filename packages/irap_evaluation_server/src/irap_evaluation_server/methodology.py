@@ -208,10 +208,9 @@ A **macro** metric (`m…`) is a mean over classes, e.g.
 $\mathrm{{mF1}} = \frac{{1}}{{|K|}} \sum_{{k \in K}} \mathrm{{F1}}_k$, where
 $\mathrm{{F1}}_k = \frac{{2 P_k R_k}}{{P_k + R_k}}$ is the harmonic mean of precision and recall
 for class $k$, and $K$ is the set of classes that appear as a label or prediction in the evaluation
-set (for `mNLL`, only classes with labels, because class NLL is undefined without labels). Macro
-metrics therefore depend on which classes are present and are noisy when classes are rare. The
-suffix `_suppN` (e.g. `_supp10`) restricts $K$ to classes with at least $N$ labeled segments in the
-evaluation set.{class_condition}
+set. Macro metrics therefore depend on which classes are present and are noisy when classes are
+rare. The suffix `_suppN` (e.g. `_supp10`) restricts $K$ to classes with at least $N$ labeled
+segments in the evaluation set.{class_condition}
 
 An **attribute average** (prefix `a`) is the unweighted mean over the selected attributes for which
 the metric is defined, e.g.

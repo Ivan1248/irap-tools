@@ -47,12 +47,11 @@ def _get_metrics_markdown(shown_metrics):
 def test_metrics_text_describes_the_shown_metrics():
     default = _get_metrics_markdown(ShownMetrics.from_choices({}))
     assert "attribute total" not in default and "`_{…}`" not in default
-    assert ("NLL, Brier, mNLL, mNLL_supp5, mNLL_supp10 and MRP90 need probabilistic predictions."
-            in default)
+    assert "NLL, Brier and MRP90 need probabilistic predictions." in default
     shown = _get_metrics_markdown(ShownMetrics.from_choices({"totnc_{R>0}": True, "aECE": True,
                                                              "aMRP90": False}))
     assert "An **attribute total**, with the prefix `tot`" in shown and "`_{…}`" in shown
-    assert "mNLL_supp10 and ECE need probabilistic predictions." in shown
+    assert "NLL, Brier and ECE need probabilistic predictions." in shown
     assert "nc_{R>0}: the number of classes" in shown
 
 

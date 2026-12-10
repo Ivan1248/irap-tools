@@ -168,10 +168,12 @@ A class is selected if it is in the classes of the metric without suffixes ($\ma
 
 The iRAP protocol (`get_irap_metric_names`) reports the following. Its main metric is `amF1`.
 
-- **Attribute averages**: `amF1`, `amP`, `amR`, `aMCC`, `aA`, `amF1_supp5` and `amF1_supp10`. `probs` files also get `aNLL`, `aBrier`, `amNLL`, `amNLL_supp5` and `amNLL_supp10`.
-- **Per attribute**: `mF1`, `A`, `n`, `MCC`, `mF1_suppN` and `nc_suppN`. `probs` files also get `NLL`, `Brier` and `mNLL`.
+- **Attribute averages**: `amF1`, `amP`, `amR`, `aMCC`, `aA`, `amF1_supp5` and `amF1_supp10`. `probs` files also get `aNLL` and `aBrier`.
+- **Per attribute**: `mF1`, `A`, `n`, `MCC`, `mF1_suppN` and `nc_suppN`. `probs` files also get `NLL` and `Brier`.
 
-By default (`get_default_metric_names`), `evaluate_predictions` (and so `irap-eval evaluate`) also computes, for `probs` files, the manual review proportion `aMRP90` and `MRP90`, which is not part of the protocol, and the per-attribute values of the averages that the protocol lacks: `mP`, `mR` and, for `probs` files, `mNLL_suppN`. `irap-eval evaluate --metric-names` computes other metrics instead, e.g. `amF1 totnc_{R>0} aminR aECE`, with the per-attribute values of their aggregates.
+The protocol leaves out the class means of `cNLL` and `cBrier`, e.g. `mNLL`. Weighting each class equally is the same as scoring on a distribution where all classes are equally frequent. The best predicted distribution there is $q(y \mid x) \propto p(y \mid x) / \pi_y$ for class frequencies $\pi$, not the posterior $p(y \mid x)$ that `NLL`, `Brier` and `ECE` reward. So `mNLL` penalizes a model whose probabilities are right for the evaluation set. Per-class `cNLL` is still useful for finding the classes that a model gets confidently wrong.
+
+By default (`get_default_metric_names`), `evaluate_predictions` (and so `irap-eval evaluate`) also computes, for `probs` files, the manual review proportion `aMRP90` and `MRP90`, which is not part of the protocol, and the per-attribute values of the averages that the protocol lacks: `mP` and `mR`. `irap-eval evaluate --metric-names` computes other metrics instead, e.g. `amF1 totnc_{R>0} aminR aECE`, with the per-attribute values of their aggregates.
 
 Results keep only the attribute averages and per-attribute metrics. `compute_class_metrics(result)` computes the per-class metrics (`supp`, `P`, `R`, `F1`, `IoU`, `cNLL`, `cBrier`) and the confusion matrix of each attribute from its statistics, and `compute_review_curves(result)` the review curve of each attribute.
 

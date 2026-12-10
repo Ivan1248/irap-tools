@@ -124,14 +124,12 @@ def get_irap_metric_names(min_class_supports: T.Sequence[int] = IRAP_CLASS_SUPPO
     averaged = [*IRAP_ATTRIBUTE_METRIC_NAMES, "A"]  # The per-attribute names of the averages.
     per_attribute = ["mF1", "A", "n", "MCC"]
     if is_probabilistic:
-        averaged += ["NLL", "Brier", "mNLL"]
-        per_attribute += ["NLL", "Brier", "mNLL"]
+        averaged += ["NLL", "Brier"]
+        per_attribute += ["NLL", "Brier"]
     for n in min_class_supports:
         main_name = f"{IRAP_MAIN_METRIC}{SUPPORT_SUFFIX}{n}"
         averaged.append(main_name)
         per_attribute += [main_name, f"nc{SUPPORT_SUFFIX}{n}"]
-        if is_probabilistic:
-            averaged.append(f"mNLL{SUPPORT_SUFFIX}{n}")
     return (*map(get_attribute_average_name, averaged), *per_attribute)
 
 

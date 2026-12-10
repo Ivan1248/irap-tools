@@ -138,7 +138,7 @@ def test_describe_attribute_total():
 
 def test_is_lower_better():
     assert [n for n in get_irap_metric_names() if is_lower_better(n)] == [
-        "aNLL", "aBrier", "amNLL", "amNLL_supp5", "amNLL_supp10", "NLL", "Brier", "mNLL"]
+        "aNLL", "aBrier", "NLL", "Brier"]
     assert is_lower_better("aMRP90") and is_lower_better("ECE")
 
 
