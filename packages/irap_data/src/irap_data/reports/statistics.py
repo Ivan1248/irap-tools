@@ -126,9 +126,11 @@ def compute_num_sequences_per_class(
         of class `c`.
     """
     is_labeled = class_indices != IGNORE_LABEL_INDEX
-    class_sequence_pairs = np.unique(
-        np.stack([class_indices[is_labeled], sequence_indices[is_labeled]]), axis=1)
-    return np.bincount(class_sequence_pairs[0], minlength=num_classes)
+    sequences = sequence_indices[is_labeled].astype(np.int64)
+    num_sequences = int(sequences.max(initial=-1)) + 1
+    # One key per (class, sequence) pair, since `np.unique` with `axis` is much slower.
+    pair_keys = np.unique(class_indices[is_labeled].astype(np.int64) * num_sequences + sequences)
+    return np.bincount(pair_keys // num_sequences, minlength=num_classes)
 
 
 @dc.dataclass(frozen=True, eq=False)
@@ -350,15 +352,27 @@ def compute_selection_statistics(
     labels = compute_label_matrix(segment_id_to_labels, segment_ids,
                                   len(vocabulary.attribute_names))
     sequence_indices = compute_sequence_indices(metadata.sequence_index, segment_ids)
-    road_data = metadata.segment_id_to_road_data
     return SelectionStatistics(
         num_segments=len(segment_ids),
         num_unlabeled=int((labels == IGNORE_LABEL_INDEX).all(axis=1).sum()),
         num_without_sequence=sum(sid not in metadata.sequence_index for sid in segment_ids),
         sequence_lengths=np.bincount(sequence_indices),
-        road_length_m=float(sum(get_segment_location(road_data[sid]).length_m
-                                for sid in segment_ids if sid in road_data)),
+        road_length_m=compute_road_length_m(segment_ids, metadata.segment_id_to_road_data),
         distributions=compute_attribute_distributions(vocabulary, labels, sequence_indices))
+
+
+def compute_road_length_m(segment_ids: T.Iterable[str],
+                          segment_id_to_road_data: T.Mapping[str, T.Mapping[str, T.Any]]) -> float:
+    """Return the summed length of the segments that have road data.
+
+    Args:
+        segment_id_to_road_data: `irap_data.metadata.IRAPMetadata.segment_id_to_road_data`.
+
+    Raises:
+        ValueError: If the road data of a segment has no location (`get_segment_location`).
+    """
+    return float(sum(get_segment_location(segment_id_to_road_data[s]).length_m
+                     for s in segment_ids if s in segment_id_to_road_data))
 
 
 @dc.dataclass(frozen=True)
