@@ -7,13 +7,19 @@ from synthetic_vietnam import DATASET, SPLIT
 
 from irap_evaluation_server.components.dataset_statistics_html import (
     HIDDEN_VALUE_TEXT,
+    make_attribute_overview_html,
     make_attribute_table_html,
     make_class_table_html,
 )
 from irap_evaluation_server.dataset_statistics import compute_evaluation_set_statistics
 from irap_evaluation_server.download_access import can_see_class_statistics
 from irap_evaluation_server.label_counts import count_attribute_labels
-from irap_evaluation_server.pages.datasets import _load_statistics, _parse_view
+from irap_evaluation_server.pages.datasets import (
+    _ALL_LABELED_SPLIT,
+    _get_split_to_shows_classes,
+    _load_statistics,
+    _parse_view,
+)
 
 
 def test_compute_evaluation_set_statistics():
@@ -29,7 +35,7 @@ def test_compute_evaluation_set_statistics():
     # Segment '4' has no road data.
     road_data = {s: {"section": "x", "distance_km": 0.0, "length_km": 0.02, "lat": 0.0,
                      "lon": 0.0} for s in "0123"}
-    statistics = compute_evaluation_set_statistics(evaluation_set, road_data)
+    statistics = compute_evaluation_set_statistics([evaluation_set], road_data)
     assert sorted(statistics.sequence_lengths.tolist()) == [2, 3]
     assert statistics.road_length_m == pytest.approx(80)
     a = statistics.attribute_to_distribution["a"]
@@ -40,8 +46,8 @@ def test_compute_evaluation_set_statistics():
 
 def test_statistics_count_the_labels_of_the_evaluation_set(dataset_contexts):
     context = dataset_contexts[DATASET]
-    statistics = context.get_evaluation_set_statistics(SPLIT, ie.REFERENCE_SET_NAME)
-    assert context.get_evaluation_set_statistics(SPLIT, ie.REFERENCE_SET_NAME) is statistics
+    statistics = context.get_evaluation_set_statistics([SPLIT], ie.REFERENCE_SET_NAME)
+    assert context.get_evaluation_set_statistics([SPLIT], ie.REFERENCE_SET_NAME) is statistics
     reference_set = context.get_reference_set(SPLIT)
     assert statistics.sequence_lengths.sum() == reference_set.num_segments
     attribute_to_counts = count_attribute_labels(
@@ -49,6 +55,36 @@ def test_statistics_count_the_labels_of_the_evaluation_set(dataset_contexts):
     for attribute, d in statistics.attribute_to_distribution.items():
         assert d.num_labeled == attribute_to_counts[attribute].num_labeled_segments
         assert d.num_total == reference_set.num_segments
+
+
+def test_statistics_of_several_splits_count_a_road_sequence_once(two_split_contexts):
+    """`OTHER_SPLIT` has the segments of `SPLIT`, so the segments of the two together are
+    counted twice, but their road sequences once."""
+    context = two_split_contexts[DATASET]
+    single = context.get_evaluation_set_statistics([SPLIT], ie.FULL_SET_NAME)
+    both = context.get_evaluation_set_statistics([SPLIT, OTHER_SPLIT], ie.FULL_SET_NAME)
+    assert both.sequence_lengths.tolist() == (2 * single.sequence_lengths).tolist()
+    assert both.road_length_m == pytest.approx(2 * single.road_length_m)
+    for attribute, d in single.attribute_to_distribution.items():
+        both_d = both.attribute_to_distribution[attribute]
+        assert both_d.num_segments.tolist() == (2 * d.num_segments).tolist()
+        assert both_d.num_sequences.tolist() == d.num_sequences.tolist()
+        assert both_d.num_missing == 2 * d.num_missing
+
+
+def test_all_labeled_splits(two_split_contexts):
+    """The statistics of all labeled splits together are a split of the page, whose class
+    statistics an account sees only if it sees those of every labeled split."""
+    loaded = _load_statistics(two_split_contexts[DATASET], ie.FULL_SET_NAME)
+    assert list(loaded.split_to_distributions) == [SPLIT, OTHER_SPLIT, _ALL_LABELED_SPLIT]
+    summary = loaded.split_summaries[-1]
+    assert (summary.split, summary.is_private) == (_ALL_LABELED_SPLIT, True)
+    assert summary.num_listed == sum(s.num_listed for s in loaded.split_summaries[:-1])
+    view = _parse_view({"split": _ALL_LABELED_SPLIT}, two_split_contexts)
+    assert view.split == _ALL_LABELED_SPLIT
+    assert _get_split_to_shows_classes(two_split_contexts[DATASET], "standard") == {
+        SPLIT: True, OTHER_SPLIT: False, _ALL_LABELED_SPLIT: False}
+    assert all(_get_split_to_shows_classes(two_split_contexts[DATASET], "full").values())
 
 
 def test_can_see_class_statistics():
@@ -66,6 +102,9 @@ def test_parse_view(two_split_contexts):
         _parse_view({"set": ie.MODEL_COMPATIBLE_SET_NAME}, two_split_contexts)
     with pytest.raises(ValueError, match="no labeled split"):
         _parse_view({"split": "unknown"}, two_split_contexts)
+    assert _parse_view({"attr_view": "overview"}, two_split_contexts).attribute_view == "overview"
+    with pytest.raises(ValueError, match="Unknown view"):
+        _parse_view({"attr_view": "unknown"}, two_split_contexts)
 
 
 def test_class_statistics_of_a_hidden_split_are_not_in_the_tables(two_split_contexts):
@@ -73,7 +112,7 @@ def test_class_statistics_of_a_hidden_split_are_not_in_the_tables(two_split_cont
     attributes, while its label counts are shown."""
     loaded = _load_statistics(two_split_contexts[DATASET], ie.FULL_SET_NAME)
     split_to_distribution = loaded.split_to_distributions
-    split_to_shows_classes = {SPLIT: True, OTHER_SPLIT: False}
+    split_to_shows_classes = {SPLIT: True, OTHER_SPLIT: False, _ALL_LABELED_SPLIT: False}
     attribute = loaded.attributes[0]
 
     table_html = make_attribute_table_html(OTHER_SPLIT, SPLIT, split_to_distribution,
@@ -88,5 +127,11 @@ def test_class_statistics_of_a_hidden_split_are_not_in_the_tables(two_split_cont
     table_html = make_class_table_html(
         {s: d[attribute] for s, d in split_to_distribution.items()}, split_to_shows_classes)
     num_classes = len(split_to_distribution[SPLIT][attribute].values)
-    # 2 hidden cells per class, those of OTHER_SPLIT.
-    assert table_html.count(f">{HIDDEN_VALUE_TEXT}<") == 2 * num_classes
+    # 4 hidden cells per class, those of OTHER_SPLIT and of all labeled splits.
+    assert table_html.count(f">{HIDDEN_VALUE_TEXT}<") == 4 * num_classes
+
+    attribute_to_distribution = split_to_distribution[OTHER_SPLIT]
+    overview_html = make_attribute_overview_html(attribute_to_distribution, False, attribute)
+    assert overview_html.count(f">{HIDDEN_VALUE_TEXT}<") == sum(
+        d.num_classes for d in attribute_to_distribution.values() if d.is_labeled)
+    assert "%" not in overview_html and 'class="bar"' not in overview_html

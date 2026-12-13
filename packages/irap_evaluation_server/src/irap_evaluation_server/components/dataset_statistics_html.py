@@ -1,5 +1,6 @@
 """The tables of the Datasets page (`dataset_statistics`): the splits of a dataset, the
-attributes of a split, and the classes of an attribute in each split.
+attributes of a split, the overview of the classes of all attributes of a split, and the classes
+of an attribute in each split.
 
 The class statistics of a split that the account may not see
 (`download_access.can_see_class_statistics`) are '–', and their columns cannot sort the rows,
@@ -16,6 +17,8 @@ from irap_data.reports.formatting import (
     format_count,
     format_effective_num_classes,
     format_ratio,
+    format_road_length_km,
+    format_sequence_length_range,
     format_share,
 )
 from irap_data.reports.statistics import (
@@ -29,6 +32,7 @@ from .formatting import (
     make_header_cell_html,
     make_table_html_from_header,
     make_table_html_from_header_rows,
+    make_truncated_name_html,
 )
 from .row_sorting import RowSorting, SortColumn
 
@@ -95,8 +99,8 @@ def make_split_table_html(summaries: T.Sequence[SplitSummary],
         lengths = None if statistics is None else statistics.sequence_lengths
         sequence_cells = ["", "", ""] if lengths is None or not lengths.size else [
             format_count(lengths.size),
-            f"{lengths.min()} / {np.median(lengths):g} / {lengths.max()}",
-            f"{statistics.road_length_m / 1000:,.1f}"]
+            format_sequence_length_range(lengths),
+            format_road_length_km(statistics.road_length_m)]
         return (f"<tr><td>{html.escape(summary.split)}</td>"
                 + "".join(map(_make_number_cell_html,
                               [format_count(summary.num_listed), *set_cells, *sequence_cells]))
@@ -130,10 +134,6 @@ class _AttributeColumn:
     is_base_comparison: bool = False
 
 
-def _get_missing_share(d: AttributeDistribution) -> float:
-    return d.num_missing / d.num_total if d.num_total else np.nan
-
-
 _ATTRIBUTE_COLUMNS = (
     _AttributeColumn("classes", "Classes", "The number of classes of the attribute.",
                      lambda d, _: d.num_classes, format_count, reveals_classes=False,
@@ -142,7 +142,7 @@ _ATTRIBUTE_COLUMNS = (
                      lambda d, _: d.num_labeled, format_count, reveals_classes=False,
                      is_descending_first=False),
     _AttributeColumn("missing", "Without label", "The share of the segments without a label.",
-                     lambda d, _: _get_missing_share(d), format_share, reveals_classes=False,
+                     lambda d, _: d.missing_share, format_share, reveals_classes=False,
                      is_descending_first=True),
     _AttributeColumn("present", "Present classes",
                      "The classes with at least one labeled segment.",
@@ -225,6 +225,51 @@ def make_attribute_table_html(
 
     return make_table_html_from_header(header_html,
                                        [make_row_html(a) for a in sorting.sort(attributes)])
+
+
+# Overview #########################################################################################
+
+def make_attribute_overview_html(attribute_to_distribution: T.Mapping[str, AttributeDistribution],
+                                 shows_classes: bool, selected_attribute: str) -> str:
+    """Make the overview of the classes of all attributes of a split: a block of each attribute
+    with a row of each class: its name, a bar as long as its share of the labeled segments, and
+    its number of segments. A rare class has the shortest bar (`styles.css`), and a class without
+    segments a red 0. The blocks flow into columns (`styles.css`), and have a
+    `data-attribute-row` attribute with the attribute name, for `selectable_rows`.
+
+    Args:
+        attribute_to_distribution: The attributes of the blocks, with their distributions in the
+            split, in vocabulary order.
+        shows_classes: Whether the account may see the class statistics of the split
+            (`download_access.can_see_class_statistics`). Without them, the blocks have only the
+            class names.
+        selected_attribute: The attribute of the Classes table, whose block is marked.
+    """
+    def make_class_row_html(d: AttributeDistribution, class_index: int) -> str:
+        name_html = make_truncated_name_html(d.values[class_index])
+        if not shows_classes:
+            return f'{name_html}<span></span><span class="number">{HIDDEN_VALUE_TEXT}</span>'
+        num_segments = int(d.num_segments[class_index])
+        if not num_segments:
+            return f'{name_html}<span></span><span class="number absent">0</span>'
+        share = float(d.labeled_shares[class_index])
+        return (f'{name_html}<span class="bar-track"><span class="bar"'
+                f' style="width: {100 * share:.1f}%"></span></span>'
+                f'<span class="number">{html.escape(format_class_count(num_segments, share))}'
+                "</span>")
+
+    def make_block_html(attribute: str) -> str:
+        d = attribute_to_distribution[attribute]
+        rows_html = ("".join(make_class_row_html(d, c) for c in range(d.num_classes))
+                     if d.is_labeled else '<span class="muted">no labels</span>')
+        selected = " selected" if attribute == selected_attribute else ""
+        return (f'<div class="attribute-classes{selected}"'
+                f' data-attribute-row="{html.escape(attribute)}">'
+                f'<div class="attribute-name">{html.escape(attribute)}</div>'
+                f'<div class="class-rows">{rows_html}</div></div>')
+
+    return (f'<div class="class-overview">'
+            f'{"".join(make_block_html(a) for a in attribute_to_distribution)}</div>')
 
 
 # Classes ##########################################################################################

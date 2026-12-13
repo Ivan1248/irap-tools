@@ -21,6 +21,7 @@ from ..components.changes import run_change_in_thread
 from ..components.dataset_statistics_html import (
     HIDDEN_VALUE_TEXT,
     SplitSummary,
+    make_attribute_overview_html,
     make_attribute_table_html,
     make_class_table_html,
     make_split_table_html,
@@ -30,7 +31,6 @@ from ..components.formatting import (
     format_utc_time,
     make_data_click_js_handler,
     make_link_html,
-    make_split_options,
     make_table_html,
 )
 from ..components.native_controls import (
@@ -72,6 +72,13 @@ _STATISTICS_SET_OPTIONS = {
     for n in sorted(ie.SHARED_EVALUATION_SET_NAMES, key=lambda n: n != DEFAULT_EVALUATION_SET)}
 #: The content of a table while the statistics are loaded.
 _LOADING_HTML = '<span class="muted">Loading the statistics…</span>'
+#: The split of the statistics of all labeled splits together, if a dataset has several.
+_ALL_LABELED_SPLIT = "all labeled"
+_OVERVIEW_VIEW = "overview"
+#: The views of the attributes of a split, by their names in the URL, with their display names:
+#: the default first.
+_ATTRIBUTE_VIEW_OPTIONS = {"table": "Table", _OVERVIEW_VIEW: "Class overview"}
+_DEFAULT_ATTRIBUTE_VIEW = next(iter(_ATTRIBUTE_VIEW_OPTIONS))
 
 
 # Download access endpoint #########################################################################
@@ -126,11 +133,12 @@ class _DatasetsView:
     """What the page shows, as in its URL.
 
     Attributes:
-        split: The labeled split of the Attributes table.
+        split: The split of the statistics (`_get_split_members`) of the Attributes table.
         evaluation_set: The shared evaluation set that the statistics describe.
         attribute: The attribute of the Classes table, or '' for the first of the dataset.
         attribute_sort: The order of the rows of the Attributes table (`row_sorting`), or '' for
             the vocabulary order.
+        attribute_view: How the attributes are shown, a key of `_ATTRIBUTE_VIEW_OPTIONS`.
     """
 
     dataset: str
@@ -138,12 +146,31 @@ class _DatasetsView:
     evaluation_set: str
     attribute: str = ""
     attribute_sort: str = ""
+    attribute_view: str = _DEFAULT_ATTRIBUTE_VIEW
 
     def to_path(self) -> str:
         return get_datasets_page_path(
             self.dataset, self.split,
             "" if self.evaluation_set == DEFAULT_EVALUATION_SET else self.evaluation_set,
-            self.attribute, self.attribute_sort)
+            self.attribute, self.attribute_sort,
+            "" if self.attribute_view == _DEFAULT_ATTRIBUTE_VIEW else self.attribute_view)
+
+
+def _get_split_members(context: DatasetContext) -> dict[str, tuple[str, ...]]:
+    """Map each split of the statistics to the labeled splits whose segments it has: a labeled
+    split to itself, and `_ALL_LABELED_SPLIT`, if the dataset has several labeled splits, to all
+    of them."""
+    split_to_members = {s: (s,) for s in context.labeled_splits}
+    if len(split_to_members) > 1:
+        split_to_members[_ALL_LABELED_SPLIT] = context.labeled_splits
+    return split_to_members
+
+
+def _has_private_split(context: DatasetContext, splits: T.Iterable[str]) -> bool:
+    """Return whether any of the splits is private. A split of the statistics with a private
+    member (`_get_split_members`) is private, since its statistics would reveal those of the
+    private split by subtraction."""
+    return any(map(context.is_private_split, splits))
 
 
 def _parse_view(query: T.Mapping[str, str],
@@ -152,23 +179,28 @@ def _parse_view(query: T.Mapping[str, str],
     attribute against the statistics.
 
     Raises:
-        ValueError: For an unknown dataset, a split that is unknown or has no labels, or an
-            evaluation set that is unknown or not shared.
+        ValueError: For an unknown dataset, a split that is unknown or has no labels, an
+            evaluation set that is unknown or not shared, or an unknown view of the attributes.
     """
     dataset = parse_dataset(query, dataset_contexts)
-    labeled_splits = dataset_contexts[dataset].labeled_splits
-    if not labeled_splits:
+    context = dataset_contexts[dataset]
+    if not context.labeled_splits:
         raise ValueError(f"The dataset {dataset!r} has no labeled split.")
-    split = query.get("split") or select_default_split(labeled_splits)
-    if split not in labeled_splits:
+    split = query.get("split") or select_default_split(context.labeled_splits)
+    if split not in (splits := _get_split_members(context)):
         raise ValueError(f"The dataset {dataset!r} has no labeled split {split!r}. Its labeled"
-                         f" splits: {', '.join(labeled_splits)}.")
+                         f" splits: {', '.join(splits)}.")
     evaluation_set = parse_evaluation_set(query)
     if evaluation_set not in _STATISTICS_SET_OPTIONS:
         raise ValueError("The statistics are of the full set and the reference set only.")
+    attribute_view = query.get("attr_view") or _DEFAULT_ATTRIBUTE_VIEW
+    if attribute_view not in _ATTRIBUTE_VIEW_OPTIONS:
+        raise ValueError(f"Unknown view of the attributes {attribute_view!r}. The views:"
+                         f" {', '.join(_ATTRIBUTE_VIEW_OPTIONS)}.")
     return _DatasetsView(dataset=dataset, split=split, evaluation_set=evaluation_set,
                          attribute=query.get("attr", ""),
-                         attribute_sort=query.get(ATTRIBUTE_SORT_PARAMETER, ""))
+                         attribute_sort=query.get(ATTRIBUTE_SORT_PARAMETER, ""),
+                         attribute_view=attribute_view)
 
 
 # Statistics #######################################################################################
@@ -178,8 +210,9 @@ class _LoadedStatistics:
     """The statistics of the evaluation set of a view in each split (`_load_statistics`).
 
     Attributes:
-        split_summaries: Of all splits.
-        split_to_distributions: Labeled split -> attribute -> its distribution, of `attributes`.
+        split_summaries: Of all splits, and then of `_ALL_LABELED_SPLIT` if the dataset has it.
+        split_to_distributions: Split of the statistics (`_get_split_members`) -> attribute -> its
+            distribution, of `attributes`.
         attributes: The attributes of the tables: those with a label in at least one split, in
             vocabulary order.
         unlabeled_attributes: The other attributes of the dataset.
@@ -191,22 +224,32 @@ class _LoadedStatistics:
     unlabeled_attributes: list[str]
 
 
+def _count_listed_segments(context: DatasetContext, splits: T.Iterable[str]) -> int:
+    """Count the segments of splits in `splits.json`."""
+    return sum(len(context.metadata.splits[s]) for s in splits)
+
+
 def _load_statistics(context: DatasetContext, set_name: str) -> _LoadedStatistics:
-    """Load the statistics of an evaluation set of each labeled split of a dataset. The sets
-    and the statistics are computed on first use."""
-    summaries: list[SplitSummary] = []
-    split_to_statistics: dict[str, EvaluationSetStatistics] = {}
-    for split in context.split_names:
-        num_listed = len(context.metadata.splits[split])
-        is_private = context.is_private_split(split)
+    """Load the statistics of an evaluation set of each split of the statistics of a dataset
+    (`_get_split_members`). The sets and the statistics are computed on first use."""
+    split_to_members = _get_split_members(context)
+    split_to_statistics: dict[str, EvaluationSetStatistics] = {
+        s: context.get_evaluation_set_statistics(m, set_name)
+        for s, m in split_to_members.items()}
+
+    def summarize(split: str, members: tuple[str, ...]) -> SplitSummary:
+        num_listed = _count_listed_segments(context, members)
+        is_private = _has_private_split(context, members)
         if is_unlabeled_split(split):
-            summaries.append(SplitSummary(split, num_listed, is_private, {}, None))
-            continue
-        statistics = context.get_evaluation_set_statistics(split, set_name)
-        split_to_statistics[split] = statistics
-        summaries.append(SplitSummary(split, num_listed, is_private,
-                                      context.count_shared_evaluation_set_segments(split),
-                                      statistics))
+            return SplitSummary(split, num_listed, is_private, {}, None)
+        set_sizes = [context.count_shared_evaluation_set_segments(s) for s in members]
+        return SplitSummary(split, num_listed, is_private,
+                            {n: sum(sizes[n] for sizes in set_sizes) for n in set_sizes[0]},
+                            split_to_statistics[split])
+
+    # The splits of `splits.json`, and then `_ALL_LABELED_SPLIT`.
+    summary_splits = {**{s: (s,) for s in context.split_names}, **split_to_members}
+    summaries = [summarize(s, m) for s, m in summary_splits.items()]
     all_attributes = next(iter(split_to_statistics.values())).attribute_to_distribution
     is_labeled = {a: any(st.attribute_to_distribution[a].is_labeled
                          for st in split_to_statistics.values()) for a in all_attributes}
@@ -224,6 +267,28 @@ def _make_statistics_intro_html() -> str:
     return (f"The labels of an {sets_link} of each split: the segments that models are scored"
             f" on. The full set has every segment with an image. The reference set leaves out"
             f" those with incomplete context frames, e.g. at the start of a road.")
+
+
+def _get_split_to_shows_classes(context: DatasetContext,
+                                level: DownloadLevel | None) -> dict[str, bool]:
+    """Map each split of the statistics (`_get_split_members`) to whether an account with a
+    download level may see its class statistics."""
+    return {s: can_see_class_statistics(level, _has_private_split(context, m))
+            for s, m in _get_split_members(context).items()}
+
+
+def _make_attributes_title(split: str) -> str:
+    return f"Attributes of {'all labeled splits' if split == _ALL_LABELED_SPLIT else split}"
+
+
+def _make_attribute_hint(attribute_view: str) -> str:
+    """Say how to use a view of the attributes (`_ATTRIBUTE_VIEW_OPTIONS`)."""
+    view_hint = ("A bar is as long as the share of the labeled segments of the attribute in the"
+                 " class. A red 0 is a class without segments."
+                 if attribute_view == _OVERVIEW_VIEW
+                 else "Hover over a column header for its description.")
+    return ("Click an attribute for its classes below, then use the up and down arrow keys for"
+            f" the others. {view_hint}")
 
 
 def _make_hidden_note(hidden_splits: T.Sequence[str]) -> str:
@@ -246,8 +311,8 @@ def _create_statistics(dataset_contexts: T.Mapping[str, DatasetContext], view: _
     """
     context = dataset_contexts[view.dataset]
     client = ui.context.client
-    split_to_shows_classes = {s: can_see_class_statistics(level, context.is_private_split(s))
-                              for s in context.labeled_splits}
+    split_to_members = _get_split_members(context)
+    split_to_shows_classes = _get_split_to_shows_classes(context, level)
     base_split = context.labeled_splits[0]
     loaded: _LoadedStatistics | None = None
 
@@ -260,7 +325,9 @@ def _create_statistics(dataset_contexts: T.Mapping[str, DatasetContext], view: _
         ui.navigate.history.replace(view.to_path())
         if loaded is None:  # `load` shows the view.
             return
-        show_attributes()
+        # The browser has already marked a selected attribute (`selectable_rows`).
+        if changes.keys() != {"attribute"}:
+            show_attributes()
         if "attribute" in changes:
             show_classes.refresh()
 
@@ -268,15 +335,16 @@ def _create_statistics(dataset_contexts: T.Mapping[str, DatasetContext], view: _
         return view.attribute or loaded.attributes[0]
 
     def show_attributes() -> None:
-        attributes_title.set_text(f"Attributes of {view.split}")
-        attribute_table.set_content(make_attribute_table_html(
-            view.split, base_split, loaded.split_to_distributions, split_to_shows_classes,
-            view.attribute_sort, get_shown_attribute()))
-        if loaded.unlabeled_attributes:
-            unlabeled_attributes_note.set_text(
-                f"Not shown, without labels in any split: "
-                f"{', '.join(loaded.unlabeled_attributes)}.")
-        unlabeled_attributes_note.set_visibility(bool(loaded.unlabeled_attributes))
+        attributes_title.set_text(_make_attributes_title(view.split))
+        attribute_hint.set_text(_make_attribute_hint(view.attribute_view))
+        if view.attribute_view == _OVERVIEW_VIEW:
+            attribute_table.set_content(make_attribute_overview_html(
+                loaded.split_to_distributions[view.split], split_to_shows_classes[view.split],
+                get_shown_attribute()))
+        else:
+            attribute_table.set_content(make_attribute_table_html(
+                view.split, base_split, loaded.split_to_distributions, split_to_shows_classes,
+                view.attribute_sort, get_shown_attribute()))
 
     @ui.refreshable
     def show_classes() -> None:
@@ -312,21 +380,22 @@ def _create_statistics(dataset_contexts: T.Mapping[str, DatasetContext], view: _
         ui.label("Road sequences, segments per sequence and road length are of the evaluation"
                  " set. Unlabeled splits have no evaluation set.").classes("muted")
     with ui.element("section").classes("panel"):
-        attributes_title = ui.label(f"Attributes of {view.split}").classes("section-title")
+        attributes_title = ui.label(_make_attributes_title(view.split)).classes("section-title")
         with ui.element("div").classes("form-row"):
-            create_native_select(
-                "Split", make_split_options(context.labeled_splits, context.metadata.splits),
-                view.split, lambda v: on_view_changed(split=v))
-        # A click on a header sorts the attributes, and a selected row selects the attribute of
-        # the class table.
+            create_native_select("View", _ATTRIBUTE_VIEW_OPTIONS, view.attribute_view,
+                                 lambda v: on_view_changed(attribute_view=v))
+            split_options = {s: f"{s} ({_count_listed_segments(context, m)})"
+                             for s, m in split_to_members.items()}
+            create_native_select("Split", split_options, view.split,
+                                 lambda v: on_view_changed(split=v))
+        # A click on a header of the table sorts the attributes, and a selected row selects the
+        # attribute of the class table.
         attribute_table = create_selectable_rows(
             "data-attribute-row", lambda a: on_view_changed(attribute=a), _LOADING_HTML).on(
             "click", lambda e: on_view_changed(attribute_sort=e.args),
             js_handler=SORT_CLICK_JS_HANDLER)
-        ui.label("Click an attribute for its classes below, then use the up and down arrow keys"
-                 " for the others. Hover over a column header for its description.").classes(
-            "muted")
-        # Shown by `show_attributes` if there are such attributes.
+        attribute_hint = ui.label(_make_attribute_hint(view.attribute_view)).classes("muted")
+        # Shown by `load` if there are such attributes.
         unlabeled_attributes_note = ui.label().classes("muted")
         unlabeled_attributes_note.set_visibility(False)
         show_classes()
@@ -343,6 +412,11 @@ def _create_statistics(dataset_contexts: T.Mapping[str, DatasetContext], view: _
         split_table.set_content(make_split_table_html(
             loaded.split_summaries, _STATISTICS_SET_OPTIONS,
             _STATISTICS_SET_OPTIONS[view.evaluation_set]))
+        if loaded.unlabeled_attributes:
+            unlabeled_attributes_note.set_text(
+                f"Not shown, without labels in any split: "
+                f"{', '.join(loaded.unlabeled_attributes)}.")
+            unlabeled_attributes_note.set_visibility(True)
         show_attributes()
         show_classes.refresh()
 
