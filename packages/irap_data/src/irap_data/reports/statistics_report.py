@@ -21,6 +21,8 @@ from .formatting import (
     format_count,
     format_effective_num_classes,
     format_ratio,
+    format_road_length_km,
+    format_sequence_length_range,
     format_share,
 )
 from .statistics import (
@@ -160,8 +162,8 @@ def _compose_overview(statistics: DatasetStatistics, selection: SelectionKind,
         lengths = np.concatenate([s.sequence_lengths for s in selected] or [[]]).astype(np.int64)
         sequence_cells = [
             format_total([s.num_sequences for s in selected]),
-            f"{lengths.min()} / {np.median(lengths):g} / {lengths.max()}" if lengths.size else "",
-            f"{sum(s.road_length_m for s in selected) / 1000:,.1f}"] if selected else [""] * 3
+            format_sequence_length_range(lengths),
+            format_road_length_km(sum(s.road_length_m for s in selected))] if selected else [""] * 3
         return [name, format_total([s.num_listed for s in splits]),
                 format_total([s.num_with_image for s in splits]),
                 *(format_total([s.num_selected[k] for s in splits if k in s.num_selected])
@@ -216,7 +218,7 @@ def _compose_label_coverage(
         if not d.num_missing:
             return format_count(d.num_labeled)
         return (f"{format_count(d.num_labeled)}"
-                f" ({format_share(d.num_missing / d.num_total)} missing)")
+                f" ({format_share(d.missing_share)} missing)")
 
     distributions_seq = list(split_distributions.values())
     table = rd.make_table(

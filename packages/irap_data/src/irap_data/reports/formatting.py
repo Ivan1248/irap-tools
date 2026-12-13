@@ -25,6 +25,18 @@ def format_ratio(x: float) -> str:
     return f"{x:,.0f}" if x >= 10 else f"{x:.1f}"
 
 
+def format_sequence_length_range(lengths: np.ndarray) -> str:
+    """Format the smallest / median / largest number of segments of road sequences, '' without
+    sequences."""
+    if not lengths.size:
+        return ""
+    return f"{lengths.min()} / {np.median(lengths):g} / {lengths.max()}"
+
+
+def format_road_length_km(length_m: float) -> str:
+    return f"{length_m / 1000:,.1f}"
+
+
 def format_effective_num_classes(x: float) -> str:
     """Format `AttributeDistribution.effective_num_classes`, '' for NaN."""
     return "" if np.isnan(x) else f"{x:.1f}"

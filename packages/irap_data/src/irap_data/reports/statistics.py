@@ -171,6 +171,11 @@ class AttributeDistribution:
         return self.num_labeled + self.num_missing
 
     @property
+    def missing_share(self) -> float:
+        """The share of the segments without a label, NaN without segments."""
+        return self.num_missing / self.num_total if self.num_total else np.nan
+
+    @property
     def is_labeled(self) -> bool:
         return self.num_labeled > 0
 
