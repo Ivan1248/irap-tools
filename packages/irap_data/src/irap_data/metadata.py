@@ -81,7 +81,8 @@ class DatasetPreset:
 BH_DATASET_NAME = "iRAP-BH"
 #: The names of the iRAP-Vietnam datasets, one per build, after the date of its metadata. Separate
 #: names keep the predictions and scores of different builds apart.
-VIETNAM_DATASET_NAMES: tuple[str, ...] = ("iRAP-Vietnam-2026-10-09", "iRAP-Vietnam-2026-11-26")
+VIETNAM_DATASET_NAMES: tuple[str, ...] = (
+    "iRAP-Vietnam-2026-10-09", "iRAP-Vietnam-2026-11-26", "iRAP-Vietnam-2026-12-13")
 
 # The segments that the sequential enhancement of Kačan et al. can predict. It reads the base model
 # outputs at offsets -10 to 10, which must be in the split, as the outputs on training segments are

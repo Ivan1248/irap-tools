@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- The iRAP-Vietnam build `"iRAP-Vietnam-2026-12-13"`, without the filled-in roadside severity codes.
+
 ## 0.10.0 (2026-12-04)
 
 ### Breaking changes
