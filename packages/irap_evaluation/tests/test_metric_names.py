@@ -14,7 +14,9 @@ from irap_evaluation.metric_names import (
     get_irap_metric_names,
     is_count_metric,
     is_lower_better,
+    is_per_class_metric,
     parse_metric_name,
+    parse_review_target,
 )
 
 
@@ -174,6 +176,50 @@ def test_is_lower_better():
 def test_manual_review_proportion_metric_is_named_after_its_target():
     assert parse_metric_name("aMRP90") == ("a", "MRP90", "MRP90", "labeled", None, None)
     assert "mean of F1 over labeled classes to reach 0.9" in describe_metric("MRP90")
+
+
+@pytest.mark.parametrize("name, target", [("MRP80", 0.8), ("aMRP75_lp", 0.75), ("MRP1", 0.01),
+                                          ("MRP100", 1.0)])
+def test_manual_review_proportions_of_any_target(name, target):
+    parsed = parse_metric_name(name)
+    assert parse_review_target(parsed.base) == target
+    assert parsed.generic_base == "MRP<NN>"
+    assert parsed.needs_distributions and is_lower_better(name)
+    assert f"to reach {target:g}" in describe_metric(name)
+    assert parse_review_target("mF1") is None
+
+
+@pytest.mark.parametrize("name, message", [("MRP101", "Unknown"), ("MRP0", "Unknown"),
+                                           ("MRP080", "Unknown"), ("MRP80_supp5", "restricts")])
+def test_invalid_manual_review_proportions(name, message):
+    with pytest.raises(ValueError, match=message):
+        parse_metric_name(name)
+
+
+def test_the_default_metrics_have_only_mrp90():
+    from irap_evaluation.evaluation import get_default_metric_names
+
+    assert not any("MRP" in n for n in get_irap_metric_names())
+    assert [n for n in get_default_metric_names("probs") if "MRP" in n] == ["aMRP90", "MRP90"]
+    assert not any("AUROC" in n or "J" in n for n in get_default_metric_names("probs"))
+
+
+def test_auroc_and_informedness_names():
+    for name in ("cAUROC", "mAUROC", "amAUROC", "minAUROC", "mF1_{cAUROC<0.7}"):
+        parsed = parse_metric_name(name)
+        assert parsed.is_of_whole_set and not parsed.needs_distributions
+        assert not is_lower_better(name)
+    assert is_per_class_metric("cAUROC") and is_per_class_metric("J")
+    for name in ("J", "mJ", "amJ", "minJ", "nc_{J>0}"):
+        parsed = parse_metric_name(name)
+        assert not (parsed.needs_distributions or parsed.is_of_whole_set)
+        assert not is_lower_better(name)
+    # Like those of cNLL, the aggregations of J and cAUROC are over the labeled classes only.
+    for name in ("mJ_lp", "mAUROC_all"):
+        with pytest.raises(ValueError, match="class set"):
+            parse_metric_name(name)
+    assert "Macro informedness" in describe_metric("mJ")
+    assert "Macro AUROC" in describe_metric("amAUROC")
 
 
 def test_get_irap_metric_names_puts_averages_first():

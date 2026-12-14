@@ -444,6 +444,42 @@ def test_a_model_with_the_reference_offsets_is_not_scored_on_its_model_compatibl
             == [f"metrics_{DATASET}_val_full.json", f"metrics_{DATASET}_val_reference.json"])
 
 
+def test_evaluate_writes_the_review_curves(metadata_dir, metadata, tmp_path, capsys):
+    paths = _write_model_files(metadata, tmp_path)
+    hard_path = tmp_path / "hard.predictions.parquet"
+    write_predictions(hard_path, to_hard_predictions(make_predictions(
+        metadata.vocabulary, list(metadata.splits[SPLIT]), name="hard", seed=2)))
+    out = tmp_path / "results"
+    assert main(["evaluate", str(metadata_dir), *paths, str(hard_path), "--out", str(out),
+                 "--write-review-curves"]) == 0
+    assert "No review curves of the hard predictions of ['hard']" in capsys.readouterr().out
+    assert main(["evaluate", str(metadata_dir), *paths, "--out", str(out),
+                 "--write-review-curves", "--metric-names", "amF1", "aMRP80", "aMRP90"]) == 0
+    table = pd.read_csv(out / f"review_curves_{DATASET}_{SPLIT}_reference.csv")
+    assert set(table["model"]) == {"a", "b"}
+    curve = table[(table["model"] == "a") & (table["attribute"] == "Lane width")]
+    assert curve["point"].tolist() == list(range(51))
+    assert curve["review_proportion"].iloc[0] == 0 and curve["review_proportion"].iloc[-1] == 1
+    assert (np.diff(curve["macro_f1"]) >= -1e-12).all()
+    summary = pd.read_csv(out / "summary_long.csv")
+    assert {"MRP80", "MRP90"} <= set(summary["metric"])
+    # Without probs files, there are no curves to write, which is refused before scoring.
+    assert main(["evaluate", str(metadata_dir), str(hard_path), "--out", str(tmp_path / "r2"),
+                 "--write-review-curves"]) == 1
+    assert "which have no review curves" in capsys.readouterr().err
+    assert not (tmp_path / "r2").exists()
+
+
+def test_evaluate_refuses_bootstrap_intervals_of_aurocs(metadata_dir, metadata, tmp_path,
+                                                        capsys):
+    paths = _write_model_files(metadata, tmp_path)
+    assert main(["evaluate", str(metadata_dir), *paths, "--out", str(tmp_path / "r"),
+                 "--metric-names", "amF1", "amAUROC", "--bootstrap", "10"]) == 1
+    assert "no bootstrap intervals" in capsys.readouterr().err
+    assert main(["evaluate", str(metadata_dir), *paths, "--out", str(tmp_path / "r"),
+                 "--metric-names", "amF1", "amAUROC", "amJ"]) == 0
+
+
 def test_the_library_does_not_import_the_reports_or_the_tools():
     code = ("import sys, irap_evaluation;"
             " print(sorted(m for m in sys.modules if m.startswith('irap_evaluation.')))")

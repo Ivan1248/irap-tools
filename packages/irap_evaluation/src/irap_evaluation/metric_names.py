@@ -14,10 +14,12 @@ So `amF1`, `aminR`, `asumR`, `anc_{R>0}`, `totnc_{R>0}` and `totn` are valid nam
 `atotnc` and `totamF1` (two aggregations over attributes) and `totmF1` (a total of a metric that
 is not a count) are not.
 
-- `<base>` is a per-attribute metric (see `CONFUSION_MATRIX_METRICS`, `PROBABILISTIC_METRICS`
-  and `MANUAL_REVIEW_METRICS`), e.g. an aggregation over classes, `nc`, the number of classes,
-  or the per-class `supp`, the number of ground-truth examples of a class (its support). No base
-  name starts with an attribute-level prefix, so names are parsed unambiguously.
+- `<base>` is a per-attribute metric (see `CONFUSION_MATRIX_METRICS`, `PROBABILISTIC_METRICS`,
+  `MANUAL_REVIEW_METRICS` and `WHOLE_SET_METRICS`), e.g. an aggregation
+  over classes, `nc`, the number of classes, the per-class `supp`, the number of ground-truth
+  examples of a class (its support), or the manual review proportion `MRP<NN>` for a target mF1
+  of NN %, e.g. `MRP80`. No base name starts with an attribute-level prefix, so names are parsed
+  unambiguously.
 - The suffixes select the classes of an aggregation over classes or of `nc`
   (`CLASS_SELECTION_METRICS`). Without a suffix, they are the labeled classes. `_lp` and `_all`
   select another class set (`ClassSet`), e.g. `mF1_lp`, also for the manual review proportion,
@@ -54,12 +56,27 @@ CLASS_SET_SUFFIXES: dict[ClassSet, str] = {
 #: 'min' the minimum, 'max' the maximum and 'sum' the sum, e.g. 'mF1', 'minR', 'maxNLL' and
 #: 'sumR'. All aggregations of a per-class metric are over the same classes (see
 #: `describe_metric`). If no class is selected, the sum is 0, and the others are NaN. The classes
-#: of a per-class metric of predicted distributions are labeled (see `CLASS_SET_METRICS`), so a
-#: sum has no NaN terms.
+#: of a per-class metric that is NaN for a class without examples, e.g. `cNLL` and `J`, are the
+#: labeled ones (see `CLASS_SET_METRICS`), so a sum has no NaN terms, except for `J` and `cAUROC`
+#: of an attribute with a single labeled class.
 ClassAggregation = T.Literal["m", "min", "max", "sum"]
 #: The name of a per-class metric in the names of its aggregations -> the per-class metric.
 _CONFUSION_MATRIX_CLASS_METRICS = {"P": "P", "R": "R", "F1": "F1", "IoU": "IoU"}
+#: The one-vs-rest informedness (Youden's J) of the predicted classes: the recall of a class minus
+#: the fraction of the examples of other classes that are predicted as it. NaN for a class
+#: without examples or with all of them.
+_INFORMEDNESS_CLASS_METRICS = {"J": "J"}
 _PROBABILISTIC_CLASS_METRICS = {"NLL": "cNLL", "Brier": "cBrier"}
+#: The per-class AUROC (`_AUROC_CLASS_METRICS`), which is given to the computation of the metrics
+#: from statistics (`metrics.compute_classification_metrics`).
+CLASS_AUROC_METRIC = "cAUROC"
+#: The exact one-vs-rest area under the ROC curve of the predicted probability of a class, with
+#: ties counting half, also of hard predictions as one-hot distributions, for which it is
+#: (1 + J) / 2 without invalid predictions. NaN for a class without examples or with all of them.
+#: Unlike the other metrics, it is computed from the predictions of the whole evaluation set, not
+#: from statistics that are sums over examples, so the bootstrap does not resample it
+#: (`WHOLE_SET_METRICS`).
+_AUROC_CLASS_METRICS = {"AUROC": CLASS_AUROC_METRIC}
 
 
 def _make_class_aggregate_metrics(
@@ -71,21 +88,30 @@ def _make_class_aggregate_metrics(
 
 _CONFUSION_MATRIX_AGGREGATE_METRICS = _make_class_aggregate_metrics(
     _CONFUSION_MATRIX_CLASS_METRICS)
+_INFORMEDNESS_AGGREGATE_METRICS = _make_class_aggregate_metrics(_INFORMEDNESS_CLASS_METRICS)
 _PROBABILISTIC_AGGREGATE_METRICS = _make_class_aggregate_metrics(_PROBABILISTIC_CLASS_METRICS)
+_AUROC_AGGREGATE_METRICS = _make_class_aggregate_metrics(_AUROC_CLASS_METRICS)
 #: Metric aggregated over classes -> its aggregation and per-class metric, e.g.
-#: 'minR' -> ('min', 'R') and 'mNLL' -> ('m', 'cNLL').
+#: 'minR' -> ('min', 'R'), 'mNLL' -> ('m', 'cNLL') and 'mAUROC' -> ('m', 'cAUROC').
 CLASS_AGGREGATE_METRICS = {**_CONFUSION_MATRIX_AGGREGATE_METRICS,
-                           **_PROBABILISTIC_AGGREGATE_METRICS}
+                           **_INFORMEDNESS_AGGREGATE_METRICS,
+                           **_PROBABILISTIC_AGGREGATE_METRICS, **_AUROC_AGGREGATE_METRICS}
+#: The metrics that are computed from the predictions of the whole evaluation set, so that the
+#: bootstrap, which recomputes the metrics from resampled statistics, has no values of them: the
+#: per-class `cAUROC` and its aggregations over classes, e.g. `mAUROC`.
+WHOLE_SET_METRICS = frozenset({CLASS_AUROC_METRIC, *_AUROC_AGGREGATE_METRICS})
 #: The per-class metrics, which are (..., K) arrays, in the default order of
 #: `evaluation.compute_class_metrics`. `supp` is the number of ground-truth examples of a class
 #: (its support), which has no aggregations over classes.
 PER_CLASS_METRICS = ("supp", *_CONFUSION_MATRIX_CLASS_METRICS.values(),
-                     *_PROBABILISTIC_CLASS_METRICS.values())
-#: Metrics computed from the confusion matrix: the per-class `supp`, `P`, `R`, `F1` and `IoU`,
-#: the aggregations of the last four over classes, e.g. `mF1`, and scalars.
+                     *_INFORMEDNESS_CLASS_METRICS.values(), *_PROBABILISTIC_CLASS_METRICS.values(),
+                     *_AUROC_CLASS_METRICS.values())
+#: Metrics computed from the confusion matrix: the per-class `supp`, `P`, `R`, `F1`, `IoU` and
+#: `J`, the aggregations of the last five over classes, e.g. `mF1`, and scalars.
 CONFUSION_MATRIX_METRICS = frozenset(
     {"A", "n", "supp", "MCC", "kappa", *_CONFUSION_MATRIX_CLASS_METRICS.values(),
-     *_CONFUSION_MATRIX_AGGREGATE_METRICS})
+     *_CONFUSION_MATRIX_AGGREGATE_METRICS, *_INFORMEDNESS_CLASS_METRICS.values(),
+     *_INFORMEDNESS_AGGREGATE_METRICS})
 #: The number of equal-width confidence bins of the expected calibration error `ECE`
 #: (`metrics.ClassificationStatistics.calibration_gap_sums`), as in Guo et al., "On Calibration of
 #: Modern Neural Networks", 2017.
@@ -96,16 +122,22 @@ NUM_CALIBRATION_BINS = 15
 PROBABILISTIC_METRICS = frozenset(
     {"NLL", "Brier", "ECE", *_PROBABILISTIC_CLASS_METRICS.values(),
      *_PROBABILISTIC_AGGREGATE_METRICS})
-#: The metric of a simulated review (`metrics.compute_review_curve`): the fraction of the labeled
-#: examples that have to be reviewed, least confident first, for mF1 to reach
-#: `MANUAL_REVIEW_TARGET_MF1`, with mF1 over the class set of the name, e.g. `MRP90_lp`.
+#: The metrics of a simulated review (`metrics.compute_review_curve`), the manual review
+#: proportions `MRP<NN>`: the fraction of the labeled examples that have to be reviewed, least
+#: confident first, for mF1 to reach the target NN %, an integer from 1 to 100, with mF1 over the
+#: class set of the name, e.g. `MRP80` and `MRP90_lp`. `GENERIC_MANUAL_REVIEW_PROPORTION` stands
+#: for all targets in the sets of base metrics, e.g. `KNOWN_BASE_METRICS` (see
+#: `to_generic_base_name`).
+GENERIC_MANUAL_REVIEW_PROPORTION = "MRP<NN>"
+_MANUAL_REVIEW_PROPORTION_PATTERN = re.compile(r"MRP(100|[1-9][0-9]?)")
+#: The target of the manual review proportion that `evaluation.get_default_metric_names` adds.
 MANUAL_REVIEW_TARGET_MF1 = 0.9
 MANUAL_REVIEW_PROPORTION_METRIC = f"MRP{round(MANUAL_REVIEW_TARGET_MF1 * 100)}"
 #: Metrics computed from the confidences of predicted distributions.
-MANUAL_REVIEW_METRICS = frozenset({MANUAL_REVIEW_PROPORTION_METRIC})
+MANUAL_REVIEW_METRICS = frozenset({GENERIC_MANUAL_REVIEW_PROPORTION})
 #: Metrics that need predicted distributions, so hard predictions lack them.
 DISTRIBUTION_METRICS = PROBABILISTIC_METRICS | MANUAL_REVIEW_METRICS
-#: Metrics whose lower values are better, which are those of predicted distributions.
+#: Metrics whose lower values are better.
 LOWER_IS_BETTER_METRICS = DISTRIBUTION_METRICS
 #: Metrics that count classes.
 CLASS_COUNT_METRICS = frozenset({"nc"})
@@ -117,7 +149,8 @@ CLASS_SELECTION_METRICS = frozenset(CLASS_AGGREGATE_METRICS) | CLASS_COUNT_METRI
 #: metrics are undefined for classes without examples.
 CLASS_SET_METRICS = (frozenset(_CONFUSION_MATRIX_AGGREGATE_METRICS) | CLASS_COUNT_METRICS
                      | MANUAL_REVIEW_METRICS)
-KNOWN_BASE_METRICS = CONFUSION_MATRIX_METRICS | DISTRIBUTION_METRICS | CLASS_COUNT_METRICS
+KNOWN_BASE_METRICS = (CONFUSION_MATRIX_METRICS | DISTRIBUTION_METRICS | WHOLE_SET_METRICS
+                      | CLASS_COUNT_METRICS)
 #: Metrics that count something, so that neither higher nor lower values are better.
 COUNT_METRICS = frozenset({"n", "supp", *CLASS_COUNT_METRICS})
 #: Aggregations of a per-attribute metric over attributes, by the prefix of their names: 'a' the
@@ -174,13 +207,33 @@ class ClassCondition(T.NamedTuple):
     threshold: float
 
 
+def parse_review_target(base: str) -> float | None:
+    """Return the target mF1 of a manual review proportion `MRP<NN>`, e.g. 0.8 for 'MRP80', or
+    None for another base name, e.g. 'mF1' or 'MRP101'."""
+    match = _MANUAL_REVIEW_PROPORTION_PATTERN.fullmatch(base)
+    return None if match is None else int(match.group(1)) / 100
+
+
+def to_generic_base_name(base: str) -> str:
+    """Return the name of a base metric in the sets of base metrics, e.g. `KNOWN_BASE_METRICS`:
+    `GENERIC_MANUAL_REVIEW_PROPORTION` for a manual review proportion, e.g. 'MRP80', and the base
+    itself otherwise."""
+    return base if parse_review_target(base) is None else GENERIC_MANUAL_REVIEW_PROPORTION
+
+
 class ParsedMetricName(T.NamedTuple):
     attribute_aggregation: AttributeAggregation | None  # the 'a' or 'tot' prefix, if any
     name: str  # the per-attribute name, without the prefix
-    base: str  # without the prefix and the suffixes, e.g. 'mF1'
+    base: str  # without the prefix and the suffixes, e.g. 'mF1' or 'MRP80'
     class_set: ClassSet  # selected by the suffix '_lp' or '_all', else 'labeled'
     min_support: int | None  # the threshold of a '_suppN' suffix
     class_condition: ClassCondition | None  # the condition of a '_{<condition>}' suffix
+
+    @property
+    def generic_base(self) -> str:
+        """`base` as in the sets of base metrics (`to_generic_base_name`), e.g. 'MRP<NN>' for
+        'MRP80'."""
+        return to_generic_base_name(self.base)
 
     @property
     def is_attribute_aggregate(self) -> bool:
@@ -198,7 +251,15 @@ class ParsedMetricName(T.NamedTuple):
     def needs_distributions(self) -> bool:
         """Whether the metric is computed from predicted distributions
         (`DISTRIBUTION_METRICS`), so that hard predictions lack it."""
-        return not DISTRIBUTION_METRICS.isdisjoint(self.required_base_metrics)
+        return not DISTRIBUTION_METRICS.isdisjoint(
+            map(to_generic_base_name, self.required_base_metrics))
+
+    @property
+    def is_of_whole_set(self) -> bool:
+        """Whether the metric is computed from the predictions of the whole evaluation set
+        (`WHOLE_SET_METRICS`), e.g. 'amAUROC' and 'mF1_{cAUROC<0.7}', so that it needs the
+        per-class AUROC (`CLASS_AUROC_METRIC`) and the bootstrap has no values of it."""
+        return not WHOLE_SET_METRICS.isdisjoint(self.required_base_metrics)
 
 
 def _parse_class_condition(name: str, condition: str) -> ClassCondition:
@@ -252,15 +313,17 @@ def parse_metric_name(name: str) -> ParsedMetricName:
     # No known base name starts with an attribute aggregation (see the module docstring).
     attribute_aggregation = _find_attribute_aggregation(base)
     base = base.removeprefix(attribute_aggregation or "")
-    if base not in KNOWN_BASE_METRICS:
+    generic_base = to_generic_base_name(base)
+    if generic_base not in KNOWN_BASE_METRICS:
         if (attribute_aggregation is not None
                 and (second := _find_attribute_aggregation(base)) is not None
-                and base.removeprefix(second) in KNOWN_BASE_METRICS):
+                and to_generic_base_name(base.removeprefix(second)) in KNOWN_BASE_METRICS):
             raise ValueError(f"Metric {name!r} has two aggregations over attributes. A name has"
                              f" only one aggregation over attributes (a or tot).")
         raise ValueError(f"Unknown metric {name!r}. Known base names:"
                          f" {sorted(KNOWN_BASE_METRICS)}, with an optional aggregation over"
-                         f" attributes, {' or '.join(T.get_args(AttributeAggregation))}.")
+                         f" attributes, {' or '.join(T.get_args(AttributeAggregation))}. NN is a"
+                         f" target in percent, from 1 to 100.")
     if attribute_aggregation == "tot" and base not in ATTRIBUTE_TOTAL_METRICS:
         raise ValueError(f"Metric {name!r} is a total over attributes of {base!r}, which is not a"
                          f" count. tot applies only to counts"
@@ -269,7 +332,7 @@ def parse_metric_name(name: str) -> ParsedMetricName:
     if (separator or condition is not None) and base not in CLASS_SELECTION_METRICS:
         raise ValueError(f"Metric {name!r} restricts the classes of {base!r}, which is neither an"
                          f" aggregation over classes nor a class count.")
-    if class_set != "labeled" and base not in CLASS_SET_METRICS:
+    if class_set != "labeled" and generic_base not in CLASS_SET_METRICS:
         raise ValueError(f"Metric {name!r} selects the class set {class_set!r}"
                          f" ({CLASS_SET_SUFFIXES[class_set]}), but {base!r} has none. Class sets"
                          f" apply to {', '.join(sorted(CLASS_SET_METRICS))}.")
@@ -315,7 +378,7 @@ def get_class_set_metric_name(name: str, class_set: ClassSet) -> str:
         raise ValueError(f"Unknown class set {class_set!r}. Class sets:"
                          f" {list(CLASS_SET_SUFFIXES)}.")
     parsed = parse_metric_name(name)
-    if parsed.base not in CLASS_SET_METRICS:
+    if parsed.generic_base not in CLASS_SET_METRICS:
         return name
     head = f"{parsed.attribute_aggregation or ''}{parsed.base}"
     # The support threshold and the class condition, as written in the name.
@@ -326,18 +389,18 @@ def get_class_set_metric_name(name: str, class_set: ClassSet) -> str:
 def is_count_metric(name: str) -> bool:
     """Return whether the metric is a count (`COUNT_METRICS`) or a total or average of counts
     over attributes, e.g. 'nc_supp10' and 'totnc_{R>0}'."""
-    return parse_metric_name(name).base in COUNT_METRICS
+    return parse_metric_name(name).generic_base in COUNT_METRICS
 
 
 def is_per_class_metric(name: str) -> bool:
     """Return whether the metric is a per-class array, e.g. 'F1'."""
-    return parse_metric_name(name).base in PER_CLASS_METRICS
+    return parse_metric_name(name).generic_base in PER_CLASS_METRICS
 
 
 def is_lower_better(name: str) -> bool:
     """Return whether lower values of the metric are better (`LOWER_IS_BETTER_METRICS`), e.g.
     for sorting methods."""
-    return parse_metric_name(name).base in LOWER_IS_BETTER_METRICS
+    return parse_metric_name(name).generic_base in LOWER_IS_BETTER_METRICS
 
 
 def can_compute_metric(name: str, output_kind: OutputKind) -> bool:
@@ -367,6 +430,8 @@ _PER_CLASS_METRIC_WORDS = {
     "R": ("recall", "Macro recall"),
     "F1": ("F1", "Macro F1"),
     "IoU": ("IoU", "Mean intersection over union"),
+    "J": ("informedness", "Macro informedness"),
+    "cAUROC": ("AUROC", "Macro AUROC"),
     "cNLL": ("class NLL", "Class-balanced negative log-likelihood"),
     "cBrier": ("class Brier score", "Class-balanced Brier score"),
 }
@@ -399,6 +464,14 @@ _BASE_METRIC_DESCRIPTIONS = {
     "F1": "{name}: the harmonic mean of this class's precision and recall.",
     "IoU": "Intersection over union ({name}): for this class, the number of examples both labeled"
            " and predicted as the class, divided by the number labeled or predicted as the class.",
+    "J": "Informedness ({name}, Youden's J): the recall of this class minus the fraction of the"
+         " examples of other classes that are predicted as this class, 0 for predictions that"
+         " ignore the input. Undefined if all or none of the labeled examples are of this class.",
+    "cAUROC": "AUROC ({name}): the area under the one-vs-rest ROC curve of the predicted"
+              " probability of this class, the probability that an example of this class gets a"
+              " higher probability of it than an example of another class, with ties counting"
+              " half. 0.5 for predictions that ignore the input. Undefined if all or none of the"
+              " labeled examples are of this class.",
     "n": "{name}: the number of labeled examples.",
     "supp": "Support ({name}): the number of examples whose label is this class.",
     "nc": "{name}: the number of {classes}.",
@@ -418,10 +491,10 @@ _BASE_METRIC_DESCRIPTIONS = {
            " confidence (the predicted probability of the predicted class) and the accuracy, in"
            f" {NUM_CALIBRATION_BINS} equal-width confidence bins, weighted by the fraction of"
            " labeled examples in each bin.",
-    MANUAL_REVIEW_PROPORTION_METRIC: (
+    GENERIC_MANUAL_REVIEW_PROPORTION: (
         "Manual review proportion ({name}): the fraction of labeled examples that have to be"
         " reviewed, least confident first, for the mean of F1 over {classes} to reach"
-        f" {MANUAL_REVIEW_TARGET_MF1} (0 if already reached)."),
+        " {review_target:g} (0 if already reached)."),
 }
 #: Per-class metric -> words for it in a class condition.
 _CLASS_CONDITION_WORDS = {
@@ -454,7 +527,8 @@ def describe_metric(name: str) -> str:
     if (condition := parsed.class_condition) is not None:
         classes += (f", where {_CLASS_CONDITION_WORDS[condition.per_class_metric]}"
                     f" {_COMPARISON_SYMBOLS[condition.operator]} {condition.threshold:g}")
-    description = _BASE_METRIC_DESCRIPTIONS[parsed.base].format(name=parsed.name, classes=classes)
+    description = _BASE_METRIC_DESCRIPTIONS[parsed.generic_base].format(
+        name=parsed.name, classes=classes, review_target=parse_review_target(parsed.base))
     if not is_count_metric(name):
         description += " Lower is better." if is_lower_better(name) else " Higher is better."
     if (aggregation := parsed.attribute_aggregation) is None:

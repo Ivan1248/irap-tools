@@ -15,7 +15,12 @@ import pandas as pd
 
 from irap_data.metadata import load_irap_metadata
 
-from ..bootstrap import BootstrapInterval, compare_methods, compute_bootstrap_intervals
+from ..bootstrap import (
+    BootstrapInterval,
+    check_metrics_can_be_resampled,
+    compare_methods,
+    compute_bootstrap_intervals,
+)
 from ..ensembling import MEMBER_COMBINATIONS, ensemble_predictions
 from ..evaluation import (
     MISSING_ATTRIBUTE_POLICIES,
@@ -256,6 +261,14 @@ def run_evaluate(args: argparse.Namespace) -> None:
     file_metric_names = [_get_file_metric_names(args.metric_names, path, p)
                          for path, p in zip(args.files, predictions_seq, strict=True)]
     _check_table_metrics(args.table_metrics, file_metric_names)
+    if args.bootstrap:
+        try:
+            check_metrics_can_be_resampled(n for names in file_metric_names for n in names)
+        except ValueError as e:
+            raise ValueError(f"--bootstrap: {e}") from e
+    if args.write_review_curves and all(p.output_kind == "hard" for p in predictions_seq):
+        raise ValueError("--write-review-curves: every file has hard predictions, which have no"
+                         " review curves.")
     metadata = load_irap_metadata(args.metadata_dir)
     for predictions in predictions_seq:
         check_split_names(predictions.header.model, metadata.splits)
@@ -297,7 +310,11 @@ def run_evaluate(args: argparse.Namespace) -> None:
                   f" them.")
 
     evaluation_report.write_evaluation_reports(results, args.out, table_metrics=args.table_metrics,
-                                               method_average_tables=method_average_tables)
+                                               method_average_tables=method_average_tables,
+                                               write_review_curves=args.write_review_curves)
+    if args.write_review_curves and (hard := [r.model.label for r in results
+                                              if r.output_kind == "hard"]):
+        print(f"No review curves of the hard predictions of {sorted(set(hard))}.")
     metric = args.table_metrics[0]
     evaluation_set_tables = evaluation_report.to_evaluation_set_tables(
         evaluation_report.to_long_table(results), [metric])
@@ -445,11 +462,13 @@ def make_argument_parser() -> argparse.ArgumentParser:
                                " with several models also the spread of its models."
                                " Default: 0 (no intervals).")
     evaluate.add_argument("--metric-names", nargs="+", default=None, metavar="METRIC",
-                          help="Metrics to compute, e.g. amF1 aminR totnc_{R>0}, with the"
+                          help="Metrics to compute, e.g. amF1 aminR totnc_{R>0} aMRP80 amJ,"
+                               " with the"
                                " per-attribute values of their averages (prefix a) and totals"
                                " (prefix tot) over attributes (see irap_evaluation.metric_names)."
                                " Quote names with {}, < or >. The metrics of distributions need"
-                               " probs files. Default: for each file, the metrics of the iRAP"
+                               " probs files. AUROC metrics, e.g. amAUROC, have no bootstrap"
+                               " intervals. Default: for each file, the metrics of the iRAP"
                                " protocol for its output kind and, for probs files, aMRP90"
                                " (irap_evaluation.get_default_metric_names).")
     evaluate.add_argument("--table-metrics", nargs="+", default=[IRAP_MAIN_METRIC],
@@ -479,6 +498,10 @@ def make_argument_parser() -> argparse.ArgumentParser:
                                " each model is scored on its own segments and no means over the"
                                " models of a method are written (see"
                                " irap_evaluation.evaluation.NullPolicy). Default: first_class.")
+    evaluate.add_argument("--write-review-curves", action="store_true",
+                          help="Also write the review curve of each attribute of each probs file,"
+                               " with mF1 over the labeled classes, as"
+                               " review_curves_<dataset>_<split>_<set>.csv.")
     _add_scoring_arguments(evaluate)
     evaluate.set_defaults(run=run_evaluate)
 

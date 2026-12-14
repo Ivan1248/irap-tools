@@ -19,6 +19,7 @@ Typical use::
 from .bootstrap import (
     BootstrapInterval,
     MetricDifference,
+    check_metrics_can_be_resampled,
     combine_model_resamples,
     compare_methods,
     compute_bootstrap_intervals,
@@ -79,13 +80,16 @@ from .methods import (
 )
 from .metric_names import (
     ATTRIBUTE_TOTAL_METRICS,
+    CLASS_AUROC_METRIC,
     CLASS_SET_METRICS,
     CLASS_SET_SUFFIXES,
+    GENERIC_MANUAL_REVIEW_PROPORTION,
     IRAP_ATTRIBUTE_METRIC_NAMES,
     IRAP_MAIN_METRIC,
     MANUAL_REVIEW_PROPORTION_METRIC,
     MANUAL_REVIEW_TARGET_MF1,
     NUM_CALIBRATION_BINS,
+    WHOLE_SET_METRICS,
     AttributeAggregation,
     ClassCondition,
     ClassSet,
@@ -101,12 +105,14 @@ from .metric_names import (
     is_count_metric,
     is_lower_better,
     parse_metric_name,
+    parse_review_target,
 )
 from .metrics import (
     NUM_CONFIDENCE_BINS,
     ClassificationStatistics,
     MetricValues,
     ReviewCurve,
+    compute_class_aurocs,
     compute_classification_metrics,
     compute_classification_statistics,
     compute_grouped_metrics,

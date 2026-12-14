@@ -12,6 +12,7 @@ from irap_evaluation.metrics import (
     NUM_CONFIDENCE_BINS,
     ClassificationStatistics,
     ConfidenceKind,
+    compute_class_aurocs,
     compute_classification_metrics,
     compute_classification_statistics,
     compute_grouped_metrics,
@@ -423,3 +424,109 @@ def test_batched_metrics_equal_separate_computations():
         single = compute_classification_metrics(ClassificationStatistics(matrix), ["mF1", "MCC"])
         assert batched["mF1"][i] == pytest.approx(single["mF1"])
         assert batched["MCC"][i] == pytest.approx(single["MCC"], nan_ok=True)
+
+
+# Manual review targets, training supports, AUROC and informedness ###############################
+
+def test_manual_review_proportions_of_several_targets():
+    rng = np.random.default_rng(3)
+    targets = rng.integers(0, 3, 300)
+    probs = rng.dirichlet(np.ones(3), 300)
+    probs[np.arange(150), targets[:150]] += 2  # Half of the examples are confidently right.
+    probs /= probs.sum(1, keepdims=True)
+    statistics = compute_classification_statistics(targets, probs.argmax(1), 3, probs=probs)
+    metrics = compute_classification_metrics(statistics, ["MRP80", "MRP90", "MRP95_lp"])
+    curve = compute_review_curve(statistics)
+    assert metrics["MRP80"] == pytest.approx(compute_manual_review_proportion(curve, 0.8))
+    assert metrics["MRP90"] == pytest.approx(compute_manual_review_proportion(curve, 0.9))
+    assert metrics["MRP95_lp"] == pytest.approx(compute_manual_review_proportion(
+        compute_review_curve(statistics, "labeled_or_predicted"), 0.95))
+    assert 0 < metrics["MRP80"] < metrics["MRP90"]
+
+
+def _compute_pairwise_aurocs(targets: np.ndarray, probs: np.ndarray) -> np.ndarray:
+    """Compute the one-vs-rest AUROC of each class by comparing every positive with every
+    negative example."""
+    is_labeled = targets != IGNORE_LABEL_INDEX
+    targets, probs = targets[is_labeled], probs[is_labeled]
+    aurocs = []
+    for k in range(probs.shape[1]):
+        positives, negatives = probs[targets == k, k], probs[targets != k, k]
+        if not (len(positives) and len(negatives)):
+            aurocs.append(np.nan)
+            continue
+        differences = positives[:, None] - negatives[None, :]
+        aurocs.append(((differences > 0) + 0.5 * (differences == 0)).mean())
+    return np.array(aurocs)
+
+
+@pytest.mark.parametrize("seed", range(3))
+def test_aurocs_equal_the_pairwise_computation(seed):
+    rng = np.random.default_rng(seed)
+    targets = rng.integers(0, 4, 60)
+    targets[::7] = IGNORE_LABEL_INDEX
+    # Rounded, so that there are ties.
+    probs = np.round(rng.dirichlet(np.ones(4), 60), 1)
+    probs /= probs.sum(1, keepdims=True)
+    np.testing.assert_allclose(compute_class_aurocs(targets, probs),
+                               _compute_pairwise_aurocs(targets, probs))
+
+
+def test_aurocs_by_hand():
+    targets = np.array([0, 0, 1, 1, 2])
+    probs = np.array([[0.9, 0.1, 0.0], [0.5, 0.5, 0.0], [0.5, 0.5, 0.0], [0.2, 0.8, 0.0],
+                      [0.4, 0.4, 0.2]])
+    aurocs = compute_class_aurocs(targets, probs)
+    # Class 0: positives 0.9 and 0.5 against negatives 0.5, 0.2 and 0.4: 5.5 of 6 pairs.
+    assert aurocs[0] == pytest.approx(5.5 / 6)
+    # Class 1: positives 0.5 and 0.8 against 0.1, 0.5 and 0.4: 5.5 of 6 pairs.
+    assert aurocs[1] == pytest.approx(5.5 / 6)
+    assert aurocs[2] == 1
+    # A class without positives, or with all labeled examples, has no AUROC.
+    assert np.isnan(compute_class_aurocs(np.array([0, 0, 1]), probs[:3])[2])
+    assert np.isnan(compute_class_aurocs(np.array([1, 1, IGNORE_LABEL_INDEX]), probs[:3])[1])
+
+
+def test_informedness_by_hand():
+    # Class 0: recall 3/4, 2 of the 6 others predicted as 0. Class 2 has all or none of nothing:
+    # it is not labeled, so its informedness is undefined.
+    confusion_matrix = np.array([[3, 1, 0], [2, 4, 0], [0, 0, 0]])
+    metrics = compute_classification_metrics(ClassificationStatistics(confusion_matrix),
+                                             ["J", "mJ", "minJ"])
+    assert metrics["J"][0] == pytest.approx(3 / 4 - 2 / 6)
+    assert metrics["J"][1] == pytest.approx(4 / 6 - 1 / 4)
+    assert np.isnan(metrics["J"][2])
+    assert metrics["mJ"] == pytest.approx(np.nanmean(metrics["J"]))
+    assert metrics["minJ"] == pytest.approx(np.nanmin(metrics["J"]))
+    only_class = compute_classification_metrics(
+        ClassificationStatistics(np.array([[5, 0], [0, 0]])), ["J", "mJ"])
+    assert np.isnan(only_class["J"]).all() and np.isnan(only_class["mJ"])
+
+
+@pytest.mark.parametrize("predicted_class", [0, 1, 2])
+def test_predictions_that_ignore_the_input_have_auroc_one_half_and_informedness_zero(
+        predicted_class):
+    rng = np.random.default_rng(0)
+    targets = rng.integers(0, 3, 100)
+    # The same distribution for every example, whatever its label.
+    probs = np.tile(rng.dirichlet(np.ones(3)), (100, 1))
+    predicted = np.full(100, predicted_class)
+    statistics = compute_classification_statistics(targets, predicted, 3, probs=probs)
+    aurocs = compute_class_aurocs(targets, probs)
+    np.testing.assert_allclose(aurocs, 0.5)
+    metrics = compute_classification_metrics(statistics, ["J", "mJ", "mAUROC"], aurocs)
+    np.testing.assert_allclose(metrics["J"], 0, atol=1e-12)
+    assert metrics["mAUROC"] == 0.5
+
+
+def test_auroc_metrics_need_the_aurocs():
+    # Also of hard predictions, whose AUROCs are of one-hot distributions.
+    statistics = ClassificationStatistics(np.eye(2, dtype=np.int64))
+    with pytest.raises(ValueError, match="need the class AUROCs"):
+        compute_classification_metrics(statistics, ["mAUROC"])
+    assert compute_classification_metrics(statistics, ["mAUROC"], np.array([1.0, 1.0])) == {
+        "mAUROC": 1.0}
+    # The AUROCs are of the whole set, so batched statistics, e.g. of resamples, are refused.
+    batched = ClassificationStatistics(np.stack([statistics.confusion_matrix] * 2))
+    with pytest.raises(ValueError, match="unbatched"):
+        compute_classification_metrics(batched, ["mAUROC"], np.array([1.0, 1.0]))

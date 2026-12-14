@@ -21,10 +21,9 @@ from irap_data.metadata import IGNORE_LABEL_INDEX
 
 from .metric_names import (
     CLASS_AGGREGATE_METRICS,
+    CLASS_AUROC_METRIC,
     CLASS_COUNT_METRICS,
     CLASS_SELECTION_METRICS,
-    MANUAL_REVIEW_PROPORTION_METRIC,
-    MANUAL_REVIEW_TARGET_MF1,
     NUM_CALIBRATION_BINS,
     PER_CLASS_METRICS,
     PROBABILISTIC_METRICS,
@@ -33,6 +32,7 @@ from .metric_names import (
     ComparisonOperator,
     ParsedMetricName,
     parse_metric_name,
+    parse_review_target,
 )
 
 V = T.TypeVar("V")
@@ -376,6 +376,10 @@ def _compute_confusion_matrix_metrics(confusion_matrix: np.ndarray) -> dict[str,
         IoU=np.nan_to_num(_divide(true_positives, num_actual + false_positives)))
 
     n = num_predicted.sum(-1)
+    # Informedness, NaN for a class without positives or without negatives.
+    num_negative = n[..., None] - num_actual
+    metrics["J"] = np.where((num_actual > 0) & (num_negative > 0),
+                            recall - _divide(false_positives, num_negative), np.nan)
     num_correct = true_positives.sum(-1)
     metrics["n"] = n
     metrics["A"] = _divide(num_correct, n)
@@ -528,8 +532,11 @@ def compute_manual_review_proportion(curve: ReviewCurve, target_macro_f1: float)
     return np.where(is_reached.any(-1), proportion, np.nan)
 
 
-def compute_classification_metrics(statistics: ClassificationStatistics,
-                                   metric_names: T.Sequence[str]) -> dict[str, np.ndarray]:
+def compute_classification_metrics(
+    statistics: ClassificationStatistics,
+    metric_names: T.Sequence[str],
+    class_aurocs: np.ndarray | None = None,
+) -> dict[str, np.ndarray]:
     """Compute per-attribute metrics (names without an `a` or `tot` prefix) from the statistics.
 
     The class set of a mean over classes is that of its name (`metric_names.ClassSet`), selected
@@ -538,13 +545,19 @@ def compute_classification_metrics(statistics: ClassificationStatistics,
     Args:
         statistics: Statistics with batch dimensions `...`.
         metric_names: The names to compute.
+        class_aurocs: (K,) AUROC of each class (`compute_class_aurocs`) of the predictions that
+            `statistics` are of. Required by the metrics of the whole set
+            (`metric_names.ParsedMetricName.is_of_whole_set`), e.g. 'mAUROC', which need
+            statistics without batch dimensions.
 
     Returns:
         Name -> an array of shape `...`, or `(..., K)` for a per-class metric.
 
     Raises:
-        ValueError: For an attribute aggregate, or a metric of predicted distributions
-            (`metric_names.ParsedMetricName.needs_distributions`) of hard predictions.
+        ValueError: For an attribute aggregate, a metric of predicted distributions
+            (`metric_names.ParsedMetricName.needs_distributions`) of hard predictions, or a
+            metric of the whole set without `class_aurocs` of the shape (K,) of unbatched
+            statistics.
     """
     parsed = [parse_metric_name(name) for name in metric_names]
     if aggregates := [name for name, p in zip(metric_names, parsed) if p.is_attribute_aggregate]:
@@ -558,12 +571,22 @@ def compute_classification_metrics(statistics: ClassificationStatistics,
     base_metrics = _compute_confusion_matrix_metrics(statistics.confusion_matrix)
     if bases & PROBABILISTIC_METRICS:
         base_metrics.update(_compute_probabilistic_metrics(statistics))
+    if whole_set_names := [p.name for p in parsed if p.is_of_whole_set]:
+        if class_aurocs is None or np.shape(class_aurocs) != base_metrics["supp"].shape:
+            raise ValueError(f"Metrics {whole_set_names} need the class AUROCs of the whole set,"
+                             f" of the shape {base_metrics['supp'].shape} of the per-class"
+                             f" metrics of unbatched statistics.")
+        base_metrics[CLASS_AUROC_METRIC] = np.asarray(class_aurocs)
     num_predicted = statistics.confusion_matrix.sum(-2)
+    class_set_to_review_curve: dict[ClassSet, ReviewCurve] = {}
 
     def select(p: ParsedMetricName) -> np.ndarray:
-        if p.base == MANUAL_REVIEW_PROPORTION_METRIC:
-            return compute_manual_review_proportion(
-                compute_review_curve(statistics, p.class_set), MANUAL_REVIEW_TARGET_MF1)
+        if (review_target := parse_review_target(p.base)) is not None:
+            if p.class_set not in class_set_to_review_curve:
+                class_set_to_review_curve[p.class_set] = compute_review_curve(statistics,
+                                                                              p.class_set)
+            return compute_manual_review_proportion(class_set_to_review_curve[p.class_set],
+                                                    review_target)
         if p.base not in CLASS_SELECTION_METRICS:
             return base_metrics[p.base]
         classes = _select_classes(
@@ -576,9 +599,43 @@ def compute_classification_metrics(statistics: ClassificationStatistics,
     return {p.name: select(p) for p in parsed}
 
 
+def compute_class_aurocs(targets: np.ndarray, probs: np.ndarray) -> np.ndarray:
+    """Compute the exact one-vs-rest AUROC of each class (`metric_names.CLASS_AUROC_METRIC`): the
+    probability that a labeled example of the class gets a higher predicted probability of it
+    than one of another class, with ties counting half (the Mann–Whitney U statistic over the
+    product of the numbers of positives and negatives).
+
+    Args:
+        targets: (N,) class indices, `IGNORE_LABEL_INDEX` for examples to leave out.
+        probs: (N, K) predicted distributions without NaN.
+
+    Returns:
+        (K,) float64, NaN for a class without labeled examples or with all of them.
+    """
+    is_labeled = targets != IGNORE_LABEL_INDEX
+    targets, probs = targets[is_labeled], np.asarray(probs, dtype=np.float64)[is_labeled]
+    num_classes = probs.shape[1]
+    _check_class_indices(targets, "Targets", num_classes)
+    aurocs = np.full(num_classes, np.nan)
+    for k in range(num_classes):
+        is_positive = targets == k
+        num_positive = int(is_positive.sum())
+        num_negative = len(targets) - num_positive
+        if num_positive == 0 or num_negative == 0:
+            continue
+        # The ranks of equal values are their mean rank, so that ties count half.
+        _, inverse, counts = np.unique(probs[:, k], return_inverse=True, return_counts=True)
+        ranks = (np.cumsum(counts) - (counts - 1) / 2)[inverse.reshape(-1)]
+        positive_rank_sum = ranks[is_positive].sum()
+        aurocs[k] = ((positive_rank_sum - num_positive * (num_positive + 1) / 2)
+                     / (num_positive * num_negative))
+    return aurocs
+
+
 def compute_multi_attribute_metrics(
     attribute_to_statistics: T.Mapping[str, ClassificationStatistics],
     metric_names: T.Sequence[str],
+    class_aurocs: T.Mapping[str, np.ndarray] | None = None,
 ) -> MetricValues[np.ndarray]:
     """Compute metrics of several attributes, including aggregates over attributes.
 
@@ -586,6 +643,8 @@ def compute_multi_attribute_metrics(
         attribute_to_statistics: Statistics of each attribute, all with the same batch
             dimensions `...`.
         metric_names: Metric names (`metric_names.parse_metric_name`).
+        class_aurocs: Attribute -> the `class_aurocs` of `compute_classification_metrics`, for
+            the attributes of `attribute_to_statistics`, or None.
 
     Returns:
         Arrays of shape `...`. An attribute average is the mean over the attributes where the
@@ -593,7 +652,8 @@ def compute_multi_attribute_metrics(
         'totnc_{R>0}', is the sum over the attributes, int64 like the counts.
 
     Raises:
-        ValueError: If there is no attribute, or for the aggregate of a per-class metric.
+        ValueError: If there is no attribute, for the aggregate of a per-class metric, or as
+            `compute_classification_metrics` does.
     """
     if not attribute_to_statistics:
         raise ValueError("At least one attribute is required.")
@@ -603,7 +663,8 @@ def compute_multi_attribute_metrics(
         raise ValueError(f"Cannot aggregate per-class metrics {per_class} over attributes.")
     per_attribute_names = list(dict.fromkeys(p.name for p in parsed.values()))
     attribute_to_metrics = {
-        attr: compute_classification_metrics(stats, per_attribute_names)
+        attr: compute_classification_metrics(
+            stats, per_attribute_names, None if class_aurocs is None else class_aurocs[attr])
         for attr, stats in attribute_to_statistics.items()}
 
     per_attribute = {name: {attr: metrics[name] for attr, metrics in attribute_to_metrics.items()}
@@ -619,6 +680,7 @@ def compute_grouped_metrics(
     statistics: T.Mapping[str, ClassificationStatistics],
     metric_names: T.Sequence[str],
     group_weights: np.ndarray | None = None,
+    class_aurocs: T.Mapping[str, np.ndarray] | None = None,
 ) -> MetricValues[np.ndarray]:
     """Compute metrics from per-group statistics.
 
@@ -630,12 +692,14 @@ def compute_grouped_metrics(
         statistics: Attribute -> statistics with a leading (G,) group axis.
         metric_names: See `compute_multi_attribute_metrics`.
         group_weights: (..., G) multiplicity of each group, or None to count each group once.
+        class_aurocs: See `compute_multi_attribute_metrics`. Only without `group_weights`.
 
     Returns:
         As `compute_multi_attribute_metrics`, with batch dimensions `...`.
     """
     return compute_multi_attribute_metrics(
-        {a: sum_statistics(s, group_weights) for a, s in statistics.items()}, metric_names)
+        {a: sum_statistics(s, group_weights) for a, s in statistics.items()}, metric_names,
+        class_aurocs)
 
 
 def select_metric_names(values: MetricValues[V], names: T.Container[str]) -> MetricValues[V]:

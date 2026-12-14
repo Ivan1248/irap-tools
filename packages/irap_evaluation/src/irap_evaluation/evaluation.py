@@ -23,6 +23,7 @@ from .metrics import (
     ClassificationStatistics,
     MetricValues,
     ReviewCurve,
+    compute_class_aurocs,
     compute_classification_metrics,
     compute_classification_statistics,
     compute_grouped_metrics,
@@ -128,6 +129,10 @@ class EvaluationResult:
         missing_segment_ids: The segments of the evaluation set that the predictions lack, in
             the order of the set, scored as invalid attribute predictions
             (`MissingSegmentPolicy` 'invalid'). `num_invalid` counts them too.
+        class_aurocs: Attribute -> (K,) exact AUROC of each class on the whole evaluation set
+            (`metrics.compute_class_aurocs`), of one-hot distributions for hard predictions,
+            with the invalid attribute predictions scored by the null policy. Unlike
+            `statistics`, they cannot be recomputed for a resample.
     """
 
     model: ModelInfo
@@ -138,6 +143,7 @@ class EvaluationResult:
     statistics: T.Mapping[str, ClassificationStatistics]
     num_invalid: T.Mapping[str, int]
     metrics: MetricValues[float]
+    class_aurocs: T.Mapping[str, np.ndarray]
     intervals: MetricValues | None = None
     missing_attributes: tuple[str, ...] = ()
     missing_segment_ids: tuple[str, ...] = ()
@@ -268,34 +274,41 @@ def evaluate_predictions(
     has_probabilities = predictions.output_kind == "probs"
     attr_to_predicted_indices = to_class_indices(aligned)
 
-    def get_statistics(attr: str) -> ClassificationStatistics:
+    def score(attr: str) -> tuple[ClassificationStatistics, np.ndarray]:
+        """Return the statistics and the class AUROCs of an attribute, with the invalid attribute
+        predictions scored by the null policy."""
         is_valid = aligned.is_valid[attr]
         targets = evaluation_set.class_indices[attr]
         if null_policy == "exclude":
             targets = np.where(is_valid, targets, IGNORE_LABEL_INDEX)
         num_classes = len(aligned.attribute_to_irap_codes[attr])
-        # See NullPolicy.
+        # See NullPolicy. The distributions of hard predictions are one-hot.
         predicted_indices = np.where(is_valid, attr_to_predicted_indices[attr], 0)
-        probs = (np.where(is_valid[:, None], aligned.probs[attr], np.float32(1 / num_classes))
-                 if has_probabilities else None)
-        return compute_classification_statistics(
-            targets, predicted_indices, num_classes, probs=probs,
+        probs = np.where(is_valid[:, None], aligned.probs[attr], np.float32(1 / num_classes))
+        statistics = compute_classification_statistics(
+            targets, predicted_indices, num_classes, probs=probs if has_probabilities else None,
             group_indices=segment_block_indices, num_groups=len(block_ids))
+        return statistics, compute_class_aurocs(targets, probs)
 
-    statistics = {attr: get_statistics(attr) for attr in attributes}
+    attr_to_scores = {attr: score(attr) for attr in attributes}
+    statistics = {attr: s for attr, (s, _) in attr_to_scores.items()}
+    class_aurocs = {attr: aurocs for attr, (_, aurocs) in attr_to_scores.items()}
     return EvaluationResult(
         model=predictions.header.model, output_kind=predictions.output_kind,
         evaluation_set=evaluation_set, null_policy=null_policy,
         max_block_length_m=max_block_length_m, statistics=statistics, num_invalid=num_invalid,
-        metrics=_compute_result_metrics(statistics, metric_names),
-        missing_attributes=missing_attributes, missing_segment_ids=missing_segment_ids)
+        metrics=_compute_result_metrics(statistics, metric_names, class_aurocs),
+        class_aurocs=class_aurocs, missing_attributes=missing_attributes,
+        missing_segment_ids=missing_segment_ids)
 
 
 def _compute_result_metrics(statistics: T.Mapping[str, ClassificationStatistics],
-                            metric_names: T.Sequence[str]) -> MetricValues[float]:
-    """Compute `EvaluationResult.metrics` from its statistics."""
+                            metric_names: T.Sequence[str],
+                            class_aurocs: T.Mapping[str, np.ndarray]) -> MetricValues[float]:
+    """Compute `EvaluationResult.metrics` from its statistics and class AUROCs."""
     return map_metric_values(lambda v: np.asarray(v).item(),
-                             compute_grouped_metrics(statistics, metric_names))
+                             compute_grouped_metrics(statistics, metric_names,
+                                                     class_aurocs=class_aurocs))
 
 
 def select_result_attributes(result: EvaluationResult,
@@ -315,10 +328,13 @@ def select_result_attributes(result: EvaluationResult,
         raise ValueError(f"Attributes not scored in {result.model.label!r}: {unknown}.")
     selected = [a for a in result.attributes if a in attributes]
     statistics = {a: result.statistics[a] for a in selected}
+    class_aurocs = {a: result.class_aurocs[a] for a in selected}
     return dc.replace(
         result, statistics=statistics, num_invalid={a: result.num_invalid[a] for a in selected},
-        metrics=_compute_result_metrics(statistics, result.metrics.names), intervals=None,
-        missing_attributes=tuple(a for a in result.missing_attributes if a in attributes))
+        metrics=_compute_result_metrics(statistics, result.metrics.names, class_aurocs),
+        intervals=None,
+        missing_attributes=tuple(a for a in result.missing_attributes if a in attributes),
+        class_aurocs=class_aurocs)
 
 
 @dc.dataclass(frozen=True)
@@ -345,12 +361,12 @@ def compute_class_metrics(result: EvaluationResult,
     """Compute the per-class metrics of each attribute of `result` from its statistics.
 
     Args:
-        metric_names: Per-class metric names. None means 'supp', 'P', 'R', 'F1' and 'IoU', and also
-            'cNLL' and 'cBrier' for 'probs' predictions.
+        metric_names: Per-class metric names. None means 'supp', 'P', 'R', 'F1', 'IoU', 'J' and
+            'cAUROC', and also 'cNLL' and 'cBrier' for 'probs' predictions.
 
     Raises:
-        ValueError: For a name that is not a per-class metric, or a probabilistic metric of hard
-            predictions.
+        ValueError: For a name that is not a per-class metric, or a metric of predicted
+            distributions of hard predictions.
     """
     if metric_names is None:
         metric_names = [n for n in PER_CLASS_METRICS
@@ -364,7 +380,8 @@ def compute_class_metrics(result: EvaluationResult,
         return ClassMetrics(
             irap_codes=vocabulary.get_irap_codes(attr), values=vocabulary.get_values(attr),
             confusion_matrix=statistics.confusion_matrix,
-            metrics=compute_classification_metrics(statistics, metric_names))
+            metrics=compute_classification_metrics(statistics, metric_names,
+                                                   result.class_aurocs[attr]))
 
     return {attr: compute(attr) for attr in result.attributes}
 
