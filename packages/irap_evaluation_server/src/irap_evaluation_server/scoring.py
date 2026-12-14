@@ -74,8 +74,9 @@ RESAMPLED_METRIC_NAMES = ie.add_per_attribute_metric_names(AGGREGATE_METRIC_NAME
 DATABASE_FILE_NAME = "scores.sqlite3"
 #: The version of the tables of the score cache (`_SCHEMA`, `PRAGMA user_version`). A cache of
 #: another version, e.g. of an older server, is created again, and the files are scored again,
-#: since the cache is computed from the files (`ScoreStore`).
-SCORE_CACHE_VERSION = 4
+#: since the cache is computed from the files (`ScoreStore`). Version 5: the class reports have
+#: `auroc` and `informedness`, which the Analysis page shows.
+SCORE_CACHE_VERSION = 5
 
 _SCHEMA = """
 CREATE TABLE submission_scorings (

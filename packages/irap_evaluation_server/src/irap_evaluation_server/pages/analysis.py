@@ -721,9 +721,8 @@ class _AnalysisPage:
             class_reports = self.model_a.class_reports
             self.class_table_html.set_content(
                 _CLASS_SCORES_MISSING_HTML if attribute not in class_reports
-                else make_class_table_html(
-                    class_reports[attribute], self.outcomes.confusion_matrix,
-                    self.model_a.attribute_to_discrimination[attribute]))
+                else make_class_table_html(class_reports[attribute],
+                                           self.outcomes.confusion_matrix))
             self._update_cell()
         self._update_review_curve()
         self._update_label_errors()
