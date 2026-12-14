@@ -373,6 +373,7 @@ def copy_predictions_with_header(
         raise
 
 
+# TODO: merge with `copy_predictions_with_method` and generalize?
 def copy_predictions_with_dataset(source: str | Path, target: str | Path, dataset: str, *,
                                   expected_dataset: str) -> None:
     """Copy a prediction file with another `dataset` in its header, e.g. after a dataset was
@@ -391,6 +392,32 @@ def copy_predictions_with_dataset(source: str | Path, target: str | Path, datase
             raise PredictionFormatError(f"{source}: the dataset is {header_json['dataset']!r},"
                                         f" not {expected_dataset!r}.")
         return {**header_json, "dataset": dataset}
+
+    copy_predictions_with_header(source, target, update_header)
+
+
+def copy_predictions_with_method(source: str | Path, target: str | Path, method_name: str, *,
+                                 method_display_name: str | None = None) -> None:
+    """Copy a prediction file with another method name in its header, e.g. to name a method in
+    the grammar of a paper (see `copy_predictions_with_header`).
+
+    The seed and the rest of the model, e.g. its training data and details, are kept, so the copy
+    is a model of the method `method_name`. The conventional name of the copy is
+    `make_prediction_file_name(method_name, seed, split)`.
+
+    Args:
+        method_display_name: The new method display name, or None to keep the display name of
+            the source.
+
+    Raises:
+        PredictionFormatError: As `copy_predictions_with_header`, e.g. for a blank method name or
+            method display name.
+    """
+    def update_header(header_json: dict[str, T.Any]) -> dict[str, T.Any]:
+        display_name = ({} if method_display_name is None
+                        else {"method_display_name": method_display_name})
+        return {**header_json,
+                "model": {**header_json["model"], "method_name": method_name, **display_name}}
 
     copy_predictions_with_header(source, target, update_header)
 

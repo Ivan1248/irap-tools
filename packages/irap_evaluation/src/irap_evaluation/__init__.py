@@ -16,6 +16,15 @@ Typical use::
     print(result.metrics.aggregates["amF1"])
 """
 
+from .baselines import (
+    BASELINE_CONTEXT_OFFSETS,
+    PRIOR_METHOD_NAME,
+    PRIOR_RANDOM_METHOD_NAME,
+    ClassPrior,
+    compute_class_prior,
+    make_prior_predictions,
+    make_prior_random_predictions,
+)
 from .bootstrap import (
     BootstrapInterval,
     MetricDifference,
@@ -127,6 +136,7 @@ from .metrics import (
 from .prediction_io import (
     copy_predictions_with_dataset,
     copy_predictions_with_header,
+    copy_predictions_with_method,
     make_model_file_name,
     make_prediction_file_name,
     read_prediction_header,

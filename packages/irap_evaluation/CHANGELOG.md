@@ -2,7 +2,10 @@
 
 ## Unreleased
 
+Requires the unreleased irap_data, for `irap_data.TRAINING_SPLIT`.
+
 ### Breaking changes
+- `ModelInfo` refuses a blank method name.
 - `compute_class_metrics(result)` also computes `J` and `cAUROC` by default.
 - `MANUAL_REVIEW_METRICS` holds `GENERIC_MANUAL_REVIEW_PROPORTION` (`MRP<NN>`), with which `ParsedMetricName.generic_base` is compared.
 
@@ -10,6 +13,8 @@
 - `MRP<NN>`: the manual review proportion for any target from 1 to 100 %, e.g. `aMRP80` (`parse_review_target`).
 - `irap-eval evaluate --write-review-curves` writes the review curves as `review_curves_<dataset>_<split>_<set>.csv`.
 - `J` and the exact `cAUROC` per class, with aggregations such as `amJ` and `amAUROC`, AUROC also of `hard` files and without bootstrap intervals.
+- `irap-eval baselines` writes the prior and prior-random baselines from the training class frequencies (module `baselines`).
+- `irap-eval set-method` copies prediction files with another method name (`copy_predictions_with_method`).
 
 ## 0.9.0 (2026-12-14)
 

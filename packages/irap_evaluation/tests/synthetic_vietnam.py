@@ -50,16 +50,19 @@ def _write_json(path: Path, obj) -> None:
     path.write_text(json.dumps(obj), encoding="utf-8")
 
 
-def write_metadata_dir(path: Path) -> Path:
-    """Write metadata of NUM_ROADS roads of ROAD_LENGTH segments, all in the 'val' split.
+def write_metadata_dir(path: Path, num_training_roads: int = 0) -> Path:
+    """Write metadata of NUM_ROADS roads of ROAD_LENGTH segments in the 'val' split, and of
+    `num_training_roads` more in the 'train' split, if any.
 
     'Curvature' is missing (-1) in every fifth segment.
     """
     rng = np.random.default_rng(0)
     path.mkdir(parents=True, exist_ok=True)
     road_to_seq = {f"road{r}": [f"{r}{i:03d}" for i in range(ROAD_LENGTH)]
-                   for r in range(NUM_ROADS)}
+                   for r in range(NUM_ROADS + num_training_roads)}
     segments = [sid for seq in road_to_seq.values() for sid in seq]
+    split_to_roads = {SPLIT: list(road_to_seq)[:NUM_ROADS],
+                      **({"train": list(road_to_seq)[NUM_ROADS:]} if num_training_roads else {})}
     _write_json(path / MetaFiles.ATTRIBUTE_METADATA, {
         "attribute_to_idx": {a: i for i, a in enumerate(ATTRIBUTE_CODES)},
         "attribute_value_to_irap_number": {a: {f"{a} {c}": c for c in codes}
@@ -79,7 +82,9 @@ def write_metadata_dir(path: Path) -> Path:
                 {sid: road_data(r, i) for r, seq in enumerate(road_to_seq.values())
                  for i, sid in enumerate(seq)})
     _write_json(path / MetaFiles.ROAD_ID_TO_SEGMENT_ID_SEQUENCE, road_to_seq)
-    _write_json(path / MetaFiles.SPLITS, {SPLIT: segments})
+    _write_json(path / MetaFiles.SPLITS, {
+        split: [sid for road in roads for sid in road_to_seq[road]]
+        for split, roads in split_to_roads.items()})
     return path
 
 

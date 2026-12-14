@@ -419,6 +419,8 @@ def test_reading_rejects_invalid_columns(make_table, message):
     (lambda h: h.update(model={"method_name": "m", "training_splits": [],
                                "early_stopping_splits": [], "method_display_name": " "}),
      "must not be blank"),
+    (lambda h: h.update(model={"method_name": " ", "training_splits": [],
+                               "early_stopping_splits": []}), "method name must not be blank"),
     (lambda h: h.update(model={"method_name": "m", "training_splits": ["a", "a"],
                                "early_stopping_splits": []}), "duplicates"),
     (lambda h: h.update(model={"method_name": "m", "training_splits": ["a"],

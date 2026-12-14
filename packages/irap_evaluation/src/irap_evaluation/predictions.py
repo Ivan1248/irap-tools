@@ -116,7 +116,7 @@ class ModelInfo:
     Raises:
         PredictionFormatError: If a split or dataset field has duplicates or is not a sequence of
             non-blank strings, a split is both a training and an early stopping split, or the
-            method display name is blank.
+            method name or method display name is blank.
     """
 
     method_name: str
@@ -128,6 +128,8 @@ class ModelInfo:
     details: T.Mapping[str, T.Any] | None = dc.field(default=None, compare=False)
 
     def __post_init__(self):
+        if not self.method_name.strip():
+            raise PredictionFormatError("The method name must not be blank.")
         if self.method_display_name is not None:
             if not (display_name := self.method_display_name.strip()):
                 raise PredictionFormatError("The method display name must not be blank.")

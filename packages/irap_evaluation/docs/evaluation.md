@@ -208,6 +208,15 @@ By default (`get_default_metric_names`), `evaluate_predictions` (and so `irap-ev
 
 Results keep only the attribute averages and per-attribute metrics. `compute_class_metrics(result)` computes the per-class metrics (`supp`, `P`, `R`, `F1`, `IoU`, `J`, `cNLL`, `cBrier`, `cAUROC`) and the confusion matrix of each attribute from its statistics, and `compute_review_curves(result)` the review curve of each attribute.
 
+## Baselines
+
+`irap-eval baselines` (module `baselines`) writes the prediction files of two uninformed baselines of a split, from the class frequencies of the full set of the training split `train` (`compute_class_prior`). They need no images, so they predict every segment of the full set of the split, with the context offsets `[0]`. Their headers have the training splits `["train"]`, no early stopping splits and no other training datasets.
+
+- **Prior** (`make_prior_predictions`, method `Prior`, which `irap-eval set-method` renames): one `probs` file with the class frequencies $\pi$ as the distribution of every segment, with the seed 0, on which its predictions do not depend. Its predicted class is the majority class of the training split, so its metrics of the predicted classes are those of the majority baseline, e.g. MCC is undefined (NaN), and its AUROC is 0.5. Its NLL is the cross-entropy $-\sum_k p_k \ln \pi_k$ of the class frequencies $p$ of the scored split.
+- **Prior-random** (`make_prior_random_predictions`, method `PriorRandom`): 100 `hard` files (`--num-prior-random-models`), seeds 0 to 99, with classes drawn independently from $\pi$. They are the models of one method, so its means over models are the means over draws, and its intervals include their spread ([methods](#methods)). If $\pi$ equals the frequencies of the scored split, the expected F1 of a class is its frequency, so the expected `mF1` of an attribute with $K$ labeled classes is about $1/K$, and the expected MCC and informedness are 0.
+
+An attribute without labels in the training split has no frequencies, so the baselines do not predict it, and the command lists it. Scoring it is then an error, or it counts as invalid with `--missing-attribute-policy invalid`. A class without training segments has frequency 0, so it is never drawn, and the prior gives it probability 0, which makes its NLL infinite on a split where it is labeled. The command lists such classes. `--class-pseudo-count c` (`ClassPrior.class_pseudo_count`) adds $c$ to the training support of every class, e.g. 1 for Laplace's rule of succession.
+
 ## Methods
 
 The value of a metric for a method with models $i = 1, \ldots, M$ on the same evaluation set is the mean $\bar m = \frac{1}{M} \sum_i m_i$ of the models' values (`compute_method_metrics`, or `compute_mean_metrics` for the metric values alone, e.g. over a subset of the attributes). The models must have the same segments, road sequences and positions along them, attributes, metrics, null policy, maximum block length, and training and early stopping splits. A method with a single model has the values of that model.

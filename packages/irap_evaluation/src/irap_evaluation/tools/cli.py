@@ -15,6 +15,13 @@ import pandas as pd
 
 from irap_data.metadata import load_irap_metadata
 
+from ..baselines import (
+    PRIOR_METHOD_NAME,
+    PRIOR_RANDOM_METHOD_NAME,
+    compute_class_prior,
+    make_prior_predictions,
+    make_prior_random_predictions,
+)
 from ..bootstrap import (
     BootstrapInterval,
     check_metrics_can_be_resampled,
@@ -38,6 +45,7 @@ from ..evaluation_sets import (
     SHARED_EVALUATION_SET_NAMES,
     EvaluationSet,
     MissingSegmentPolicy,
+    get_full_set,
     get_model_compatible_set,
     get_shared_evaluation_sets,
     select_evaluation_sets,
@@ -49,7 +57,14 @@ from ..metric_names import (
     parse_metric_name,
 )
 from ..metrics import MetricValues, map_metric_values
-from ..prediction_io import copy_predictions_with_dataset, read_predictions, write_predictions
+from ..prediction_io import (
+    copy_predictions_with_dataset,
+    copy_predictions_with_method,
+    make_prediction_file_name,
+    read_prediction_header,
+    read_predictions,
+    write_predictions,
+)
 from ..predictions import (
     ModelInfo,
     Predictions,
@@ -387,13 +402,61 @@ def run_ensemble(args: argparse.Namespace) -> None:
           f" {_format_names(ensemble.header.model.other_training_datasets)}) to {args.output}.")
 
 
-def run_set_dataset(args: argparse.Namespace) -> None:
-    if len({path.name for path in args.files}) < len(args.files):
-        raise ValueError("Two files have the same name, so their copies would collide.")
-    for path in args.files:
-        target = args.output_dir / path.name
-        copy_predictions_with_dataset(path, target, args.to, expected_dataset=args.from_)
+def _copy_prediction_files(sources: T.Sequence[Path], targets: T.Sequence[Path],
+                           copy: T.Callable[[Path, Path], None], shared_property: str) -> None:
+    """Copy each prediction file to its target with `copy`, after checking that no two targets
+    are the same, which two sources with the same `shared_property`, e.g. 'name', would give."""
+    if len(set(targets)) < len(targets):
+        raise ValueError(f"Two files have the same {shared_property}, so their copies would have"
+                         f" the same name.")
+    for source, target in zip(sources, targets, strict=True):
+        copy(source, target)
         print(f"Wrote {target}.")
+
+
+def run_set_dataset(args: argparse.Namespace) -> None:
+    _copy_prediction_files(
+        args.files, [args.output_dir / path.name for path in args.files],
+        lambda source, target: copy_predictions_with_dataset(source, target, args.to,
+                                                             expected_dataset=args.from_),
+        "name")
+
+
+def run_set_method(args: argparse.Namespace) -> None:
+    _copy_prediction_files(
+        args.files,
+        [args.output_dir / make_prediction_file_name(args.method_name, header.model.seed,
+                                                     header.split)
+         for header in map(read_prediction_header, args.files)],
+        lambda source, target: copy_predictions_with_method(
+            source, target, args.method_name, method_display_name=args.method_display_name),
+        "seed and split")
+
+
+def run_baselines(args: argparse.Namespace) -> None:
+    if args.num_prior_random_models < 1:
+        raise ValueError(f"--num-prior-random-models must be at least 1, got"
+                         f" {args.num_prior_random_models}.")
+    metadata = load_irap_metadata(args.metadata_dir)
+    prior = compute_class_prior(metadata, args.dataset, args.class_pseudo_count)
+    segment_ids = get_full_set(metadata, args.dataset, args.split).segment_ids
+    for note in prior.describe_gaps():
+        print(note)
+    if prior.get_classes_without_training_segments() and prior.class_pseudo_count == 0:
+        print("--class-pseudo-count gives them a positive probability.")
+
+    def write(predictions: Predictions) -> None:
+        model = predictions.header.model
+        write_predictions(args.output_dir / make_prediction_file_name(
+            model.method_name, model.seed, args.split), predictions)
+
+    write(make_prior_predictions(prior, args.split, segment_ids))
+    for seed in range(args.num_prior_random_models):
+        write(make_prior_random_predictions(prior, args.split, segment_ids, seed))
+    print(f"Wrote the prior {PRIOR_METHOD_NAME!r} and {args.num_prior_random_models} models"
+          f" of {PRIOR_RANDOM_METHOD_NAME!r} (seeds 0 to {args.num_prior_random_models - 1})"
+          f" for the {len(segment_ids)} segments of the full set of {args.dataset}/{args.split}"
+          f" to {args.output_dir}.")
 
 
 def run_export_coding_table(args: argparse.Namespace) -> None:
@@ -586,6 +649,43 @@ def make_argument_parser() -> argparse.ArgumentParser:
                              help="The directory of the copies, which keep the file names."
                                   " Existing files are not overwritten.")
     set_dataset.set_defaults(run=run_set_dataset)
+
+    set_method = commands.add_parser(
+        "set-method", help="Copy prediction files with another method name, and optionally"
+                           " another method display name, in their headers. The copies are named"
+                           " <method>[_seed<seed>].<split>.predictions.parquet.")
+    set_method.add_argument("files", nargs="+", type=Path)
+    set_method.add_argument("--method-name", required=True, help="The new method name.")
+    set_method.add_argument("--method-display-name", default=None,
+                            help="The new method display name. Default: that of each file.")
+    set_method.add_argument("-o", "--output-dir", type=Path, required=True,
+                            help="The directory of the copies. Existing files are not"
+                                 " overwritten.")
+    set_method.set_defaults(run=run_set_method)
+
+    baselines = commands.add_parser(
+        "baselines", help=f"Write the prediction files of the uninformed baselines of a split, from"
+                          f" the class frequencies of the training split, without images: the"
+                          f" method {PRIOR_METHOD_NAME}, a probs file with the frequencies as the"
+                          f" distribution of every segment, and the method"
+                          f" {PRIOR_RANDOM_METHOD_NAME}, hard files with classes drawn from the"
+                          f" frequencies, one per seed. They predict the segments of the full set"
+                          f" of the split. set-method renames them.")
+    baselines.add_argument("metadata_dir", type=Path, help="Metadata directory of the release.")
+    baselines.add_argument("--dataset", required=True,
+                           help="The dataset, a key of irap_data.DATASET_PRESETS, e.g."
+                                " iRAP-Vietnam-2026-12-13.")
+    baselines.add_argument("--split", required=True, help="The predicted split, e.g. test.")
+    baselines.add_argument("-o", "--output-dir", type=Path, required=True,
+                           help="The directory of the files, which overwrite existing ones.")
+    baselines.add_argument("--num-prior-random-models", type=int, default=100,
+                           help="The number of prior-random models, with the seeds 0, 1, …."
+                                " Default: 100.")
+    baselines.add_argument("--class-pseudo-count", type=float, default=0.0,
+                           help="A number added to the training support of every class before"
+                                " normalizing, e.g. 1, so that a class without training segments"
+                                " gets a positive probability. Default: 0.")
+    baselines.set_defaults(run=run_baselines)
     return parser
 
 

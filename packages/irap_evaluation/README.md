@@ -6,6 +6,7 @@ Evaluation of saved iRAP model predictions, as a library with a thin command-lin
 - the [iRAP metrics](docs/evaluation.md), whose macro-averages are over the labeled classes, and their `_lp` variants over the labeled or predicted classes, which equal those of the training-time evaluation in `vidlu_irap_gaim`,
 - the [manual review proportion](docs/evaluation.md#manual-review-proportion): the proportion of an attribute's labeled segments that have to be reviewed, least confident first, for its macro F1 to reach a target, by default 0.9,
 - the per-class [AUROC and informedness](docs/evaluation.md#auroc-and-informedness),
+- the uninformed [baselines](docs/evaluation.md#baselines) as prediction files,
 - bootstrap confidence intervals and method comparisons that resample stretches of roads of at most 1 km and include the spread of a method's models (e.g. training seeds),
 - ensembling, CSV and markdown tables, and export as iRAP coding tables.
 
@@ -65,6 +66,14 @@ irap-eval export-coding-table $DATA resnet+vit.val.predictions.parquet \
 
 # Copy files of the old dataset name 'vietnam' with the name of the build they were predicted on.
 irap-eval set-dataset *.predictions.parquet --from vietnam --to iRAP-Vietnam-2026-10-09 -o renamed/
+
+# Copy the files of a method with another method name, named <method>_seed<seed>.<split>.predictions.parquet.
+irap-eval set-method seq_enh_seed*.test.predictions.parquet --method-name ResNet-SE \
+    --method-display-name "ResNet + SE" -o renamed/
+
+# Write the baselines of a split from the class frequencies of the training split: the prior
+# (Prior_seed0.test.predictions.parquet) and 100 prior-random models (PriorRandom_seed<seed>.…).
+irap-eval baselines $DATA --dataset iRAP-Vietnam-2026-11-26 --split test -o baselines/
 
 # Score the manual review proportion for mF1 0.8 and the macro AUROC and informedness, and write
 # the review curves.
@@ -152,7 +161,7 @@ irap_evaluation/
 ├─ metric_names, metrics                             Metric names, statistics and computation
 ├─ evaluation_sets, evaluation                       Scoring a model on an evaluation set
 ├─ methods, bootstrap                                Means over models, intervals and comparisons
-├─ ensembling                                        Combining predictions
+├─ ensembling, baselines                             Combining predictions, uninformed baselines
 ├─ reports/                                          Tables and JSON documents of results
 │                                                    (evaluation_report), coding tables
 └─ tools/                                            The irap-eval command (cli)

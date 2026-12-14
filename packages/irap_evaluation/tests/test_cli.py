@@ -12,7 +12,12 @@ import pytest
 
 from irap_data.metadata import MetaFiles, get_dataset_preset
 from irap_evaluation.file_names import to_valid_file_name
-from irap_evaluation.prediction_io import make_model_file_name, read_predictions, write_predictions
+from irap_evaluation.prediction_io import (
+    make_model_file_name,
+    make_prediction_file_name,
+    read_predictions,
+    write_predictions,
+)
 from irap_evaluation.tools.cli import main
 
 from synthetic_vietnam import DATASET, SPLIT, make_predictions, to_hard_predictions
@@ -442,6 +447,40 @@ def test_a_model_with_the_reference_offsets_is_not_scored_on_its_model_compatibl
             in capsys.readouterr().out)
     assert (sorted(p.name for p in (out / "ref").iterdir())
             == [f"metrics_{DATASET}_val_full.json", f"metrics_{DATASET}_val_reference.json"])
+
+
+def test_set_method_copies_the_files_with_the_new_method(metadata, tmp_path, capsys):
+    segments = list(metadata.splits[SPLIT])
+    paths = []
+    for seed in (0, 1):
+        path = tmp_path / f"old_{seed}.predictions.parquet"
+        predictions = make_predictions(metadata.vocabulary, segments, name="old", seed=seed,
+                                       model_seed=seed)
+        write_predictions(path, dc.replace(predictions, header=dc.replace(
+            predictions.header, model=dc.replace(predictions.header.model,
+                                                 method_display_name="Old"))))
+        paths.append(str(path))
+    out = tmp_path / "renamed"
+    assert main(["set-method", *paths, "--method-name", "New/model", "-o", str(out)]) == 0
+    for seed, path in enumerate(paths):
+        copy = read_predictions(out / make_prediction_file_name("New/model", seed, SPLIT))
+        original = read_predictions(path)
+        assert (copy.header.model.method_name, copy.header.model.seed) == ("New/model", seed)
+        assert copy.header.model.method_display_name == "Old"
+        assert copy.header.model.training_splits == original.header.model.training_splits
+        np.testing.assert_array_equal(copy.probs["Lane width"], original.probs["Lane width"])
+    assert main(["set-method", paths[0], "--method-name", "New", "--method-display-name",
+                 "New display", "-o", str(tmp_path / "displayed")]) == 0
+    copy = read_predictions(tmp_path / "displayed" / make_prediction_file_name("New", 0, SPLIT))
+    assert copy.header.model.method_display_name == "New display"
+    capsys.readouterr()
+    # Existing copies are not overwritten, and two files of the same model would collide.
+    assert main(["set-method", paths[0], "--method-name", "New/model", "-o", str(out)]) == 1
+    assert "exists" in capsys.readouterr().err
+    assert main(["set-method", paths[0], paths[0], "--method-name", "X", "-o",
+                 str(tmp_path / "x")]) == 1
+    assert "same seed and split" in capsys.readouterr().err
+    assert main(["set-method", paths[0], "--method-name", " ", "-o", str(tmp_path / "y")]) == 1
 
 
 def test_evaluate_writes_the_review_curves(metadata_dir, metadata, tmp_path, capsys):
