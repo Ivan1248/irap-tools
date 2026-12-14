@@ -41,6 +41,7 @@ from .predictions import (
     select_segments,
     to_class_indices,
 )
+from .sequence_blocks import DEFAULT_MAX_BLOCK_LENGTH_M
 
 #: How an invalid attribute prediction (`Predictions.is_valid` False) is scored:
 #: - 'first_class': as class 0 in the metrics of the predicted classes and as the uniform
@@ -109,15 +110,17 @@ class EvaluationResult:
     Attributes:
         model: The model of the evaluated predictions.
         null_policy: See `NullPolicy`.
-        statistics: Attribute -> statistics with a leading (G,) axis, one entry per road
-            sequence of `evaluation_set.sequence_ids`, from which any metric can be recomputed,
-            e.g. for a bootstrap resample. Its keys are the evaluated attributes (`attributes`).
+        max_block_length_m: The maximum length of the sequence blocks of `statistics`.
+        statistics: Attribute -> statistics with a leading (G,) axis, one entry per sequence block
+            of `evaluation_set.segment_placement.get_sequence_blocks(max_block_length_m)`, from
+            which any metric can be recomputed, e.g. for a bootstrap resample. Its keys are the
+            evaluated attributes (`attributes`).
         num_invalid: Attribute -> number of labeled segments with an invalid prediction.
         metrics: The scores. The values of `n` and `nc` and their totals over attributes, e.g.
             `totnc_{R>0}`, are ints, the others floats. For per-class metrics, see
             `compute_class_metrics`.
         intervals: `bootstrap.BootstrapInterval`s of the metrics of this model alone, which cover
-            the sampling of road sequences but not of models (see
+            the sampling of sequence blocks but not of models (see
             `bootstrap.compute_bootstrap_intervals`), or None.
         missing_attributes: The evaluated attributes that the predictions lack, scored as
             invalid attribute predictions (`MissingAttributePolicy` 'invalid'). `num_invalid`
@@ -131,6 +134,7 @@ class EvaluationResult:
     output_kind: OutputKind
     evaluation_set: EvaluationSet
     null_policy: NullPolicy
+    max_block_length_m: float
     statistics: T.Mapping[str, ClassificationStatistics]
     num_invalid: T.Mapping[str, int]
     metrics: MetricValues[float]
@@ -141,6 +145,11 @@ class EvaluationResult:
     @property
     def attributes(self) -> tuple[str, ...]:
         return tuple(self.statistics)
+
+    @property
+    def num_blocks(self) -> int:
+        """G, the number of sequence blocks of `statistics`."""
+        return len(next(iter(self.statistics.values())).confusion_matrix)
 
 
 def align_to_evaluation_set(
@@ -202,6 +211,7 @@ def evaluate_predictions(
     missing_attribute_policy: MissingAttributePolicy = "error",
     missing_segment_policy: MissingSegmentPolicy = "error",
     metric_names: T.Sequence[str] | None = None,
+    max_block_length_m: float = DEFAULT_MAX_BLOCK_LENGTH_M,
 ) -> EvaluationResult:
     """Score predictions on every segment of an evaluation set.
 
@@ -215,16 +225,21 @@ def evaluate_predictions(
         missing_segment_policy: See `MissingSegmentPolicy`.
         metric_names: None means `get_default_metric_names` of the output kind of the
             predictions.
+        max_block_length_m: The maximum length of the sequence blocks that the statistics are
+            grouped by, which the bootstrap resamples
+            (`sequence_blocks.SegmentPlacement.get_sequence_blocks`).
 
     Raises:
         ValueError: As `check_metric_names` does, if there is no attribute to score, if
             `null_policy='exclude'` would leave an attribute without scored segments, since its
-            attribute predictions are invalid or missing on every labeled segment, and as
-            `align_to_evaluation_set` does.
+            attribute predictions are invalid or missing on every labeled segment, if
+            `max_block_length_m` is not positive, and as `align_to_evaluation_set` does.
         PredictionFormatError: See `align_to_evaluation_set`.
     """
     if null_policy not in NULL_POLICIES:
         raise ValueError(f"null_policy must be one of {NULL_POLICIES}, got {null_policy!r}.")
+    block_ids, segment_block_indices = evaluation_set.segment_placement.get_sequence_blocks(
+        max_block_length_m)
     if metric_names is None:
         metric_names = get_default_metric_names(predictions.output_kind)
     check_metric_names(metric_names, predictions.output_kind)
@@ -265,14 +280,13 @@ def evaluate_predictions(
                  if has_probabilities else None)
         return compute_classification_statistics(
             targets, predicted_indices, num_classes, probs=probs,
-            group_indices=evaluation_set.segment_sequence_indices,
-            num_groups=len(evaluation_set.sequence_ids))
+            group_indices=segment_block_indices, num_groups=len(block_ids))
 
     statistics = {attr: get_statistics(attr) for attr in attributes}
     return EvaluationResult(
         model=predictions.header.model, output_kind=predictions.output_kind,
         evaluation_set=evaluation_set, null_policy=null_policy,
-        statistics=statistics, num_invalid=num_invalid,
+        max_block_length_m=max_block_length_m, statistics=statistics, num_invalid=num_invalid,
         metrics=_compute_result_metrics(statistics, metric_names),
         missing_attributes=missing_attributes, missing_segment_ids=missing_segment_ids)
 

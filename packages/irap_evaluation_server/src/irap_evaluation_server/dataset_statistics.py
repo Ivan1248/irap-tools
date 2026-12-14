@@ -8,6 +8,7 @@ import typing as T
 
 import irap_evaluation as ie
 import numpy as np
+from irap_data.metadata import IRAPMetadata
 from irap_data.reports.statistics import (
     AttributeDistribution,
     compute_attribute_distributions,
@@ -21,7 +22,8 @@ class EvaluationSetStatistics:
 
     Attributes:
         sequence_lengths: (S,) int64, the number of segments of each road sequence of the sets.
-        road_length_m: The summed length of the segments that have road data.
+        road_length_m: The length of road that the segments span
+            (`irap_data.reports.statistics.compute_road_length_m`).
         attribute_to_distribution: Attribute -> its class distribution, in vocabulary order.
     """
 
@@ -32,18 +34,17 @@ class EvaluationSetStatistics:
 
 def compute_evaluation_set_statistics(
         evaluation_sets: T.Sequence[ie.EvaluationSet],
-        segment_id_to_road_data: T.Mapping[str, T.Mapping[str, T.Any]]) -> EvaluationSetStatistics:
+        metadata: IRAPMetadata) -> EvaluationSetStatistics:
     """Compute the statistics of the segments of evaluation sets together, e.g. of the sets of
     several splits. A road sequence with segments in several sets is counted once.
 
     Args:
         evaluation_sets: Of one dataset, with the same vocabulary.
-        segment_id_to_road_data: `irap_data.metadata.IRAPMetadata.segment_id_to_road_data`.
+        metadata: Of the dataset, for the road length.
 
     Raises:
-        ValueError: Without an evaluation set, for sets with different vocabularies, or if the
-            road data of a segment has no location
-            (`irap_data.reports.statistics.compute_road_length_m`).
+        ValueError: Without an evaluation set, for sets with different vocabularies, or as
+            `irap_data.reports.statistics.compute_road_length_m` does.
     """
     if not evaluation_sets:
         raise ValueError("No evaluation set to compute the statistics of.")
@@ -54,11 +55,12 @@ def compute_evaluation_set_statistics(
                                       axis=1) for s in evaluation_sets])
     # The sequence IDs are road IDs, the same in every split.
     _, sequence_indices = np.unique(
-        np.array([i for s in evaluation_sets for i in s.segment_sequence_ids], dtype=str),
+        np.array([i for s in evaluation_sets for i in s.segment_placement.sequence_ids],
+                 dtype=str),
         return_inverse=True)
     distributions = compute_attribute_distributions(vocabulary, labels, sequence_indices)
     return EvaluationSetStatistics(
         sequence_lengths=np.bincount(sequence_indices),
         road_length_m=compute_road_length_m([i for s in evaluation_sets for i in s.segment_ids],
-                                            segment_id_to_road_data),
+                                            metadata),
         attribute_to_distribution={d.attribute: d for d in distributions})

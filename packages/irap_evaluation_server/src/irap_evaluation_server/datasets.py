@@ -160,8 +160,7 @@ class DatasetContext:
         return self._get_cached(
             self._statistics_cache, (splits, set_name),
             lambda: compute_evaluation_set_statistics(
-                [self.get_shared_evaluation_sets(s)[set_name] for s in splits],
-                self.metadata.segment_id_to_road_data))
+                [self.get_shared_evaluation_sets(s)[set_name] for s in splits], self.metadata))
 
     def get_model_compatible_set(self, split: str, context_offsets: T.Sequence[int],
                                  in_split_offsets: T.Sequence[int]) -> ie.EvaluationSet:

@@ -12,6 +12,7 @@ import html
 import typing as T
 
 import numpy as np
+from irap_data.metadata import MAX_GAP_WITHIN_SEQUENCE_PIECE_M
 from irap_data.reports.formatting import (
     format_class_count,
     format_count,
@@ -86,7 +87,10 @@ def make_split_table_html(summaries: T.Sequence[SplitSummary],
         make_header_cell_html("Segments per sequence", True,
                               f"Smallest / median / largest, over the road sequences{of_set}."),
         make_header_cell_html("Road length (km)", True,
-                              f"The summed length of the segments{of_set}."),
+                              f"The length of road that the segments{of_set} span, without"
+                              f" stretches of over {MAX_GAP_WITHIN_SEQUENCE_PIECE_M:g} m"
+                              f" without coded segments and without the coded segments outside"
+                              f" the set, e.g. of other splits."),
         make_header_cell_html("Access", False,
                               "The labels and images of a private split are not shown, only"
                               " its counts and scores."),

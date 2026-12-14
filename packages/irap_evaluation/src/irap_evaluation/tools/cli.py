@@ -53,6 +53,7 @@ from ..predictions import (
     get_common_dataset_and_split,
 )
 from ..reports import coding_tables, evaluation_report
+from ..sequence_blocks import DEFAULT_MAX_BLOCK_LENGTH_M
 
 
 # Helpers ##########################################################################################
@@ -161,13 +162,14 @@ def run_validate(args: argparse.Namespace) -> None:
 def _score(predictions: Predictions, evaluation_set: EvaluationSet, *, null_policy: NullPolicy,
            missing_attribute_policy: MissingAttributePolicy,
            missing_segment_policy: MissingSegmentPolicy, metric_names: T.Sequence[str],
-           num_resamples: int, confidence: float, seed: int) -> EvaluationResult:
+           max_block_length_m: float, num_resamples: int, confidence: float,
+           seed: int) -> EvaluationResult:
     """Score predictions, with bootstrap intervals of the model if `num_resamples` > 0."""
     result = evaluate_predictions(
         predictions, evaluation_set, null_policy=null_policy,
         missing_attribute_policy=missing_attribute_policy,
         missing_segment_policy=missing_segment_policy,
-        metric_names=metric_names)
+        metric_names=metric_names, max_block_length_m=max_block_length_m)
     if result.missing_attributes:
         print(f"Model {result.model.label!r}, {evaluation_set.name} set: scored as invalid, since"
               f" not predicted: {', '.join(result.missing_attributes)}.")
@@ -262,7 +264,8 @@ def run_evaluate(args: argparse.Namespace) -> None:
     model_compatible_set_f = functools.cache(functools.partial(get_model_compatible_set, metadata))
     score = functools.partial(
         _score, null_policy=args.null_policy, missing_attribute_policy=args.missing_attribute_policy,
-        missing_segment_policy=args.missing_segment_policy, num_resamples=args.bootstrap,
+        missing_segment_policy=args.missing_segment_policy,
+        max_block_length_m=args.max_block_length_m, num_resamples=args.bootstrap,
         confidence=args.confidence, seed=args.seed)
     results = [
         score(predictions, evaluation_set, metric_names=metric_names)
@@ -333,7 +336,8 @@ def run_compare(args: argparse.Namespace) -> None:
                              f" the {args.set} set{hint}.")
 
     def evaluate_models(method_name: str) -> list[EvaluationResult]:
-        return [evaluate_predictions(p, evaluation_set, null_policy="first_class")
+        return [evaluate_predictions(p, evaluation_set, null_policy="first_class",
+                                     max_block_length_m=args.max_block_length_m)
                 for p in predictions_seq if p.header.model.method_name == method_name]
 
     models_a, models_b = evaluate_models(args.a), evaluate_models(args.b)
@@ -341,7 +345,8 @@ def run_compare(args: argparse.Namespace) -> None:
                                   seed=args.seed, confidence=args.confidence)
     _print_table(f"a = {args.a} ({len(models_a)} models), b = {args.b} ({len(models_b)} models),"
                  f" {dataset}/{split}, {args.set} set, {evaluation_set.num_segments} segments,"
-                 f" {len(evaluation_set.sequence_ids)} road sequences, {args.bootstrap} resamples,"
+                 f" {evaluation_set.segment_placement.num_sequences} road sequences in"
+                 f" {models_a[0].num_blocks} blocks, {args.bootstrap} resamples,"
                  f" {args.confidence:.0%} intervals",
                  evaluation_report.to_comparison_table(models_a, models_b, differences))
     for result in (models_a[0], models_b[0]):  # The models of a method use the same splits.
@@ -401,6 +406,13 @@ def _add_scoring_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--seed", type=int, default=0, help="Bootstrap seed. Default: 0.")
     parser.add_argument("--confidence", type=float, default=0.95,
                         help="Confidence level of the intervals. Default: 0.95.")
+    parser.add_argument("--max-block-length-m", type=float, default=DEFAULT_MAX_BLOCK_LENGTH_M,
+                        metavar="METRES",
+                        help=f"The maximum length of the sequence blocks that the bootstrap"
+                             f" resamples: each sequence piece, a part of a road sequence between"
+                             f" long gaps, is split into the fewest blocks of equal length up to"
+                             f" this length, and inf keeps whole sequence pieces."
+                             f" Default: {DEFAULT_MAX_BLOCK_LENGTH_M:g}.")
 
 
 def make_argument_parser() -> argparse.ArgumentParser:
@@ -429,7 +441,7 @@ def make_argument_parser() -> argparse.ArgumentParser:
                                " the in-split offsets in the file headers.")
     evaluate.add_argument("--bootstrap", type=int, default=0, metavar="NUM_RESAMPLES",
                           help="Number of bootstrap resamples for confidence intervals. The"
-                               " intervals of a model cover the road sequences, those of a method"
+                               " intervals of a model cover the sequence blocks, those of a method"
                                " with several models also the spread of its models."
                                " Default: 0 (no intervals).")
     evaluate.add_argument("--metric-names", nargs="+", default=None, metavar="METRIC",
@@ -472,7 +484,7 @@ def make_argument_parser() -> argparse.ArgumentParser:
 
     compare = commands.add_parser(
         "compare", help="Compare two methods, each with one or more models, on the full set or"
-                        " the reference set, with a bootstrap over road sequences and the spread"
+                        " the reference set, with a bootstrap over sequence blocks and the spread"
                         " of the models. Invalid attribute predictions are scored with the null"
                         " policy first_class.")
     compare.add_argument("metadata_dir", type=Path)

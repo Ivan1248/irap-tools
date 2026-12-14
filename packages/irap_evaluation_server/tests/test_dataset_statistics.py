@@ -1,9 +1,11 @@
+from pathlib import Path
+
 import irap_evaluation as ie
 import numpy as np
 import pytest
-from irap_data.metadata import IGNORE_LABEL_INDEX, ClassVocabulary
+from irap_data.metadata import IGNORE_LABEL_INDEX, ClassVocabulary, IRAPMetadata
 from run_helpers import OTHER_SPLIT
-from synthetic_vietnam import DATASET, SPLIT
+from synthetic_vietnam import DATASET, SPLIT, make_whole_sequence_placement
 
 from irap_evaluation_server.components.dataset_statistics_html import (
     HIDDEN_VALUE_TEXT,
@@ -28,16 +30,26 @@ def test_compute_evaluation_set_statistics():
                      "b": np.full(5, x)}
     vocabulary = ClassVocabulary({a: {f"{a} {code}": code for code in (1, 2, 3)}
                                   for a in class_indices})
+    # Segment '4' has no road data, and lies between '2' and '3' in road s.
+    road_data = {s: {"section": "x", "distance_km": distance_km, "length_km": 0.02, "lat": 0.0,
+                     "lon": 0.0}
+                 for s, distance_km in (("0", 0.0), ("1", 0.02), ("2", 0.0), ("3", 0.04))}
+    metadata = IRAPMetadata(
+        metadata_dir=Path(), vocabulary=vocabulary, splits={}, segment_id_to_data_paths_rel={},
+        segment_id_to_road_data=road_data,
+        road_id_to_segment_id_sequence={"r": ["0", "1"], "s": ["2", "4", "3"]})
     evaluation_set = ie.EvaluationSet(
         dataset=DATASET, split=SPLIT, name=ie.FULL_SET_NAME, context_offsets=(0,),
         in_split_offsets=(), vocabulary=vocabulary, segment_ids=tuple("01234"),
-        class_indices=class_indices, segment_sequence_ids=("r", "r", "s", "s", "s"))
-    # Segment '4' has no road data.
-    road_data = {s: {"section": "x", "distance_km": 0.0, "length_km": 0.02, "lat": 0.0,
-                     "lon": 0.0} for s in "0123"}
-    statistics = compute_evaluation_set_statistics([evaluation_set], road_data)
+        class_indices=class_indices,
+        segment_placement=make_whole_sequence_placement(("r", "r", "s", "s", "s")))
+    statistics = compute_evaluation_set_statistics([evaluation_set], metadata)
     assert sorted(statistics.sequence_lengths.tolist()) == [2, 3]
-    assert statistics.road_length_m == pytest.approx(80)
+    # 40 m of r and 60 m of s, where '4' adds nothing to the span of '2' and '3'.
+    assert statistics.road_length_m == pytest.approx(100)
+    # Sets with the same road sequences, e.g. of several splits, count each sequence once.
+    assert compute_evaluation_set_statistics(
+        [evaluation_set, evaluation_set], metadata).road_length_m == pytest.approx(100)
     a = statistics.attribute_to_distribution["a"]
     assert a.num_segments.tolist() == [1, 0, 3] and a.num_sequences.tolist() == [1, 0, 2]
     assert a.num_missing == 1
@@ -59,12 +71,12 @@ def test_statistics_count_the_labels_of_the_evaluation_set(dataset_contexts):
 
 def test_statistics_of_several_splits_count_a_road_sequence_once(two_split_contexts):
     """`OTHER_SPLIT` has the segments of `SPLIT`, so the segments of the two together are
-    counted twice, but their road sequences once."""
+    counted twice, but their road sequences and the road length once."""
     context = two_split_contexts[DATASET]
     single = context.get_evaluation_set_statistics([SPLIT], ie.FULL_SET_NAME)
     both = context.get_evaluation_set_statistics([SPLIT, OTHER_SPLIT], ie.FULL_SET_NAME)
     assert both.sequence_lengths.tolist() == (2 * single.sequence_lengths).tolist()
-    assert both.road_length_m == pytest.approx(2 * single.road_length_m)
+    assert both.road_length_m == pytest.approx(single.road_length_m) and single.road_length_m > 0
     for attribute, d in single.attribute_to_distribution.items():
         both_d = both.attribute_to_distribution[attribute]
         assert both_d.num_segments.tolist() == (2 * d.num_segments).tolist()

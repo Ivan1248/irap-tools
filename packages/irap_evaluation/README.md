@@ -5,7 +5,7 @@ Evaluation of saved iRAP model predictions, as a library with a thin command-lin
 - a [prediction file format](docs/prediction_format.md) for class distributions or hard predictions, with classes identified by iRAP code,
 - the [iRAP metrics](docs/evaluation.md), equal to those of the training-time evaluation in `vidlu_irap_gaim`,
 - the [manual review proportion](docs/evaluation.md#manual-review-proportion): the proportion of an attribute's labeled segments that have to be reviewed, least confident first, for its macro F1 to reach 0.9,
-- bootstrap confidence intervals and method comparisons that resample road sequences and include the spread of a method's models (e.g. training seeds),
+- bootstrap confidence intervals and method comparisons that resample stretches of roads of at most 1 km and include the spread of a method's models (e.g. training seeds),
 - ensembling, CSV and markdown tables, and export as iRAP coding tables.
 
 It needs numpy, pandas, pyarrow and the torch-free core of [`irap_data`](../irap_data/), not torch.

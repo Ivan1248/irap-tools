@@ -144,3 +144,9 @@ from .predictions import (
     to_class_indices,
     to_irap_codes,
 )
+from .sequence_blocks import (
+    DEFAULT_MAX_BLOCK_LENGTH_M,
+    SegmentPlacement,
+    assign_sequence_blocks,
+    compute_segment_placement,
+)

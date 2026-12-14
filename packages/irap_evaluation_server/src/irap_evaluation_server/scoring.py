@@ -120,7 +120,12 @@ class ScoringSettings:
     `irap-eval evaluate`, but with more metrics (`get_scored_metric_names`), with 1000 bootstrap
     resamples, and with the attribute predictions of missing attributes and missing segments
     counted as invalid, so that all models are scored on the same attributes and segments, also
-    files of an older metadata build."""
+    files of an older metadata build.
+
+    Attributes:
+        max_block_length_m: The maximum length of the sequence blocks that the bootstrap resamples
+            (`irap_evaluation.evaluate_predictions`).
+    """
 
     null_policy: ie.NullPolicy = "first_class"
     missing_attribute_policy: ie.MissingAttributePolicy = "invalid"
@@ -128,6 +133,7 @@ class ScoringSettings:
     num_resamples: int = 1000
     confidence: float = 0.95
     bootstrap_seed: int = 0
+    max_block_length_m: float = ie.DEFAULT_MAX_BLOCK_LENGTH_M
 
     @functools.cached_property
     def fingerprint(self) -> str:
@@ -153,7 +159,8 @@ def score_predictions(predictions: ie.Predictions, evaluation_set: ie.Evaluation
         predictions, evaluation_set, null_policy=settings.null_policy,
         missing_attribute_policy=settings.missing_attribute_policy,
         missing_segment_policy=settings.missing_segment_policy,
-        metric_names=get_scored_metric_names(predictions.output_kind))
+        metric_names=get_scored_metric_names(predictions.output_kind),
+        max_block_length_m=settings.max_block_length_m)
 
 
 def resample_result(result: ie.EvaluationResult,
@@ -216,8 +223,14 @@ def compute_scoring_code_fingerprint(settings: ScoringSettings) -> str:
         dataset="probe", split="val", name=ie.REFERENCE_SET_NAME, context_offsets=(0,),
         in_split_offsets=(), vocabulary=vocabulary, segment_ids=segment_ids,
         class_indices=class_indices,
-        segment_sequence_ids=tuple(f"sequence{i // sequence_length}"
-                                   for i in range(len(segment_ids))))
+        # Segments of 500 m, e.g. two blocks per sequence of 2 km for blocks of at most 1 km.
+        segment_placement=ie.SegmentPlacement(
+            sequence_ids=tuple(f"sequence{i // sequence_length}"
+                               for i in range(len(segment_ids))),
+            sequence_piece_indices=np.zeros(len(segment_ids), dtype=np.int64),
+            sequence_piece_positions_m=np.tile(500.0 * np.arange(sequence_length) + 250.0,
+                                               num_sequences),
+            sequence_piece_lengths_m=np.full(len(segment_ids), 500.0 * sequence_length)))
     probe_settings = dc.replace(settings, num_resamples=20)
     outputs = []
     for predictions in _make_code_probe_predictions(evaluation_set):

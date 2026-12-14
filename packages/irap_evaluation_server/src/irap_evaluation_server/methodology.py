@@ -14,7 +14,7 @@ import math
 import typing as T
 
 import irap_evaluation as ie
-from irap_data import DatasetPreset, get_dataset_preset
+from irap_data import MAX_GAP_WITHIN_SEQUENCE_PIECE_M, DatasetPreset, get_dataset_preset
 from irap_data.attrs import get_attrs_to_include
 
 from .datasets import format_offsets
@@ -244,10 +244,14 @@ configuration with different seeds. Its **target** is:
 
 Intervals use $B = {settings.num_resamples}$ bootstrap resamples covering two sources of variation:
 
-1. **Roads.** Because segments on the same road are correlated, roads are resampled rather than
-   segments. Each resample $b = 1, \dots, B$ draws $G$ roads with replacement from the $G$ roads of
-   the evaluation set (shared across all models on that set) and recomputes each model's metric
-   $m^{{(b)}}_i$ over the drawn segments.
+1. **Roads.** Because neighbouring segments of a road are correlated, pieces of roads are
+   resampled rather than segments: each road, or each part of it between stretches of over
+   {MAX_GAP_WITHIN_SEQUENCE_PIECE_M:g} m without coded segments, is split into the fewest
+   consecutive blocks of equal length of at most {settings.max_block_length_m / 1000:g} km, so
+   that also evaluation sets with few roads have many blocks. Each resample $b = 1, \dots, B$
+   draws $G$ blocks with replacement from the $G$ blocks of the evaluation set (shared across
+   all models on that set) and recomputes each model's metric $m^{{(b)}}_i$ over the drawn
+   segments.
 2. **Seeds.** For a method with $M > 1$ models, the resampled method score is
    $$v^{{(b)}} = \overline{{m}}^{{(b)}} + \frac{{s^{{(b)}}}}{{\sqrt{{M}}}}\, t^{{(b)}},$$
    where $\overline{{m}}^{{(b)}}$ and $s^{{(b)}}$ are the mean and sample standard deviation of

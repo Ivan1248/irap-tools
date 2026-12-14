@@ -17,6 +17,7 @@ from irap_evaluation.predictions import (
     Predictions,
     to_class_indices,
 )
+from irap_evaluation.sequence_blocks import SegmentPlacement
 
 # Four attributes of the canonical subset and one outside it. The codes of "Lane width" are
 # not in ascending order, so class indices differ from code order.
@@ -35,6 +36,14 @@ SYNTHETIC_PRESET = dc.replace(
 
 def use_synthetic_preset(monkeypatch) -> None:
     monkeypatch.setitem(DATASET_PRESETS, DATASET, SYNTHETIC_PRESET)
+
+
+def make_whole_sequence_placement(sequence_ids: tuple[str, ...]) -> SegmentPlacement:
+    """Make a placement of segments of road sequences, in which each sequence is one block: every
+    segment at 0 in one sequence piece of length 0."""
+    num_segments = len(sequence_ids)
+    return SegmentPlacement(sequence_ids, np.zeros(num_segments, dtype=np.int64),
+                            np.zeros(num_segments), np.zeros(num_segments))
 
 
 def _write_json(path: Path, obj) -> None:

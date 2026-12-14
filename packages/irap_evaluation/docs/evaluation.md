@@ -6,10 +6,10 @@ Scoring a file on an evaluation set (`evaluate_predictions`) has these steps:
 
 1. Select the segments and attributes ([evaluation sets](#evaluation-sets), [attributes](#attributes)).
 2. Match the predictions to the labels, and score the invalid attribute predictions according to the null policy ([matching](#matching), [invalid attribute predictions](#invalid-attribute-predictions)). Attributes that the file does not predict are an error, or their attribute predictions count as invalid ([missing attributes](#missing-attributes)).
-3. Accumulate statistics per road sequence ([statistics](#statistics)).
+3. Accumulate statistics per sequence block, a stretch of a road sequence ([statistics](#statistics)).
 4. Compute the metrics from the summed statistics ([metrics](#metrics)).
 
-The models of a method are then combined by their mean ([methods](#methods)). `compute_bootstrap_intervals` and `compare_methods` resample the road sequences and add the spread of a method's models ([confidence intervals](#confidence-intervals), [comparing methods](#comparing-methods)).
+The models of a method are then combined by their mean ([methods](#methods)). `compute_bootstrap_intervals` and `compare_methods` resample the sequence blocks and add the spread of a method's models ([confidence intervals](#confidence-intervals), [comparing methods](#comparing-methods)).
 
 ## Terms
 
@@ -95,7 +95,7 @@ The tables and documents have a `null_policy` column or field. In the library, `
 
 ## Statistics
 
-For each attribute and each road sequence $g$, the segments with a label for the attribute give:
+For each attribute and each sequence block $g$ ([sequence blocks](#confidence-intervals)), the segments with a label for the attribute give:
 
 - The confusion matrix $C^{(g)}_{ij}$: the number of segments with label $i$ and predicted class $j$.
 - For `probs` files, the per-label sums
@@ -104,7 +104,7 @@ For each attribute and each road sequence $g$, the segments with a label for the
 - For `probs` files, the confidence histogram $H^{(g)}$: for each class $k$ and confidence bin $b$, the numbers of segments in the bin that are predicted correctly as $k$, that have the label $k$ and another predicted class, and that are predicted as $k$ with another label. The confidence of a segment is the predicted probability of its predicted class, $q_{t,\hat y_t}$. The 50 bins are in the order of the confidence, and their edges are quantiles of the confidences of the attribute's labeled segments, so each bin has about 2 % of them. Equal confidences are in one bin.
 - For `probs` files, the calibration sums $Z^{(g)}$: for each of 15 equal-width confidence bins $b$, $(b/15, (b+1)/15]$ (bin 0 also holds 0), $c_b - z_b$, where $c_b$ is the number of segments in the bin whose predicted class is the label, and $z_b$ the sum of their confidences.
 
-The metrics of any set of sequences are computed from the summed statistics $C = \sum_g C^{(g)}$, $s = \sum_g s^{(g)}$, $H = \sum_g H^{(g)}$ and $Z = \sum_g Z^{(g)}$. `EvaluationResult.statistics` keeps the per-sequence statistics, from which `compute_grouped_metrics` recomputes any metric without the predictions.
+The metrics of any set of blocks are computed from the summed statistics $C = \sum_g C^{(g)}$, $s = \sum_g s^{(g)}$, $H = \sum_g H^{(g)}$ and $Z = \sum_g Z^{(g)}$. `EvaluationResult.statistics` keeps the per-block statistics, from which `compute_grouped_metrics` recomputes any metric without the predictions.
 
 ## Metrics
 
@@ -179,36 +179,38 @@ Results keep only the attribute averages and per-attribute metrics. `compute_cla
 
 ## Methods
 
-The value of a metric for a method with models $i = 1, \ldots, M$ on the same evaluation set is the mean $\bar m = \frac{1}{M} \sum_i m_i$ of the models' values (`compute_method_metrics`, or `compute_mean_metrics` for the metric values alone, e.g. over a subset of the attributes). The models must have the same segments, sequences, attributes, metrics, null policy, and training and early stopping splits. A method with a single model has the values of that model.
+The value of a metric for a method with models $i = 1, \ldots, M$ on the same evaluation set is the mean $\bar m = \frac{1}{M} \sum_i m_i$ of the models' values (`compute_method_metrics`, or `compute_mean_metrics` for the metric values alone, e.g. over a subset of the attributes). The models must have the same segments, road sequences and positions along them, attributes, metrics, null policy, maximum block length, and training and early stopping splits. A method with a single model has the values of that model.
 
 ## Confidence intervals
 
 The intervals cover two sources of variation (`--bootstrap B`, `--seed`, default 0):
 
-- **Road sequences.** Segments of a road sequence are correlated, so the bootstrap resamples sequences, not segments.
+- **Roads.** Neighbouring segments of a road are correlated, so the bootstrap resamples sequence blocks, consecutive stretches of the road sequences, not segments (a block bootstrap).
 - **Models.** Models of a method differ, e.g. by training seed. Their mean is uncertain, and more so with few models.
 
-`compute_bootstrap_intervals(models)` computes them as follows:
+**Sequence blocks.** `evaluate_predictions` splits each road sequence into sequence pieces at the gaps of over 100 m (`irap_data.MAX_GAP_WITHIN_SEQUENCE_PIECE_M`) between consecutive segments with road data, and each sequence piece into the fewest consecutive blocks of equal length that are at most 1 km long (`max_block_length_m`, default `DEFAULT_MAX_BLOCK_LENGTH_M`, `--max-block-length-m`), e.g. a sequence piece of 2.3 km into 3 blocks of 0.77 km (`SegmentPlacement.get_sequence_blocks`, `assign_sequence_blocks`). It accumulates the statistics per block. A segment is in the block of its center. The positions come from the chainage of the road data (`distance_km` and `length_km`, or `Distance` and `Length` of iRAP-BH): a segment starts at its chainage minus that of the first segment of its sequence, and a sequence piece runs from the start of its first segment to the end of its last (`irap_data.compute_road_sequence_geometry`, `compute_segment_placement`, `EvaluationSet.segment_placement`). So a gap of up to 100 m, e.g. where coding-table rows were dropped, counts as road, and a longer gap ends a sequence piece. A segment without road data, e.g. an unlabeled frame between the labeled segments of iRAP-Vietnam, is a point placed by its index between the segments with road data around it, in the sequence piece of the one before it. A sequence without road data, e.g. an `unlabeled:*` road of iRAP-Vietnam, is one block. Whole sequences would give few resampled units in splits with few roads, and thus unreliable intervals. Blocks of one road are still correlated, which the bootstrap ignores, so the intervals tend to be narrower than with whole sequences. `max_block_length_m=math.inf` (`--max-block-length-m inf`) resamples whole sequence pieces. Results record their maximum block length (`EvaluationResult.max_block_length_m`), and results with different ones cannot be averaged or compared.
 
-1. Each of the $B$ resamples draws the $G$ sequences of the set $G$ times with replacement. This gives multiplicities $w \sim \mathrm{Multinomial}(G; 1/G, \ldots, 1/G)$. The draws depend only on the seed, $B$ and $G$, so all models on an evaluation set share the resamples.
-2. All metrics of each model, including the means over classes and the attribute aggregates, are recomputed from $\sum_g w_g C^{(g)}$, $\sum_g w_g s^{(g)}$, $\sum_g w_g H^{(g)}$ and $\sum_g w_g Z^{(g)}$, giving $m^*_i$ (`resample_model_metrics`). The confidence bins are those of the whole set in every resample. A sequence with weight 0 adds nothing, also if its NLL sum is infinite. Aggregates over a subset of the attributes can be computed from the resampled per-attribute values (`select_metric_attributes`), as from the values themselves.
+`compute_bootstrap_intervals(models)` computes the intervals as follows:
+
+1. Each of the $B$ resamples draws the $G$ blocks of the set $G$ times with replacement. This gives multiplicities $w \sim \mathrm{Multinomial}(G; 1/G, \ldots, 1/G)$. The draws depend only on the seed, $B$ and $G$, so all models on an evaluation set share the resamples.
+2. All metrics of each model, including the means over classes and the attribute aggregates, are recomputed from $\sum_g w_g C^{(g)}$, $\sum_g w_g s^{(g)}$, $\sum_g w_g H^{(g)}$ and $\sum_g w_g Z^{(g)}$, giving $m^*_i$ (`resample_model_metrics`). The confidence bins are those of the whole set in every resample. A block with weight 0 adds nothing, also if its NLL sum is infinite. Aggregates over a subset of the attributes can be computed from the resampled per-attribute values (`select_metric_attributes`), as from the values themselves.
 3. The resampled value of the method is
    $$v^* = \bar m^* + \frac{\mathrm{sd}(m^*_1, \ldots, m^*_M)}{\sqrt M}\, t^*, \qquad t^* \sim t_{M-1},$$
-   with the sample standard deviation and one Student-t draw per resample, shared by the metrics of the method (`combine_model_resamples`). This is the posterior of the mean of normally distributed model values under the prior $p(\mu, \sigma) \propto 1/\sigma$. The t draws depend on the seed and the method name, so they are independent of the resamples and of the draws of other methods. With one model, $v^* = m^*_1$, and the interval covers only the road sequences. If $\bar m^*$ is infinite, $v^*$ is $\bar m^*$.
+   with the sample standard deviation and one Student-t draw per resample, shared by the metrics of the method (`combine_model_resamples`). This is the posterior of the mean of normally distributed model values under the prior $p(\mu, \sigma) \propto 1/\sigma$. The t draws depend on the seed and the method name, so they are independent of the resamples and of the draws of other methods. With one model, $v^* = m^*_1$, and the interval covers only the roads. If $\bar m^*$ is infinite, $v^*$ is $\bar m^*$.
 4. The interval at confidence $c$ (default 0.95, `compute_percentile_interval`) runs from the $(1-c)/2$ to the $(1+c)/2$ quantile of the $v^*$, with linear interpolation, as `numpy.quantile`. NaN values are left out, e.g. an MCC that is undefined in a resample, or the difference of two infinite values in a comparison. The interval then holds only for the resamples where the value is defined. Their number is reported (`BootstrapInterval.num_undefined`, `ci_num_undefined` in `summary_long.csv`, `num_undefined` in the JSON documents, the `undefined` column of `irap-eval compare`), and `irap-eval` prints the intervals that leave out some, but not all, resamples. Infinite values are kept, e.g. the NLL of a resample in which a label has probability 0. A bound interpolated between an infinite value and a finite or equal value is that infinite value.
 
 Intervals are computed for every metric of a result. Per-class metrics have no intervals. The same seed gives the same draws for a method on the same set.
 
 ## Comparing methods
 
-`compare_methods(models_a, models_b)` (`irap-eval compare --a A --b B`, on the full set or, with `--set reference`, on the reference set, default $B = 1000$) recomputes the models of both methods on the same resamples, which pairs the comparison over road sequences (`compute_resampled_differences`):
+`compare_methods(models_a, models_b)` (`irap-eval compare --a A --b B`, on the full set or, with `--set reference`, on the reference set, default $B = 1000$) recomputes the models of both methods on the same resamples, which pairs the comparison over sequence blocks (`compute_resampled_differences`):
 
 - The point difference is $\Delta = \bar m_a - \bar m_b$.
 - Its interval is the percentile interval of the resampled differences $v^*_a - v^*_b$. The model terms of $a$ and $b$ use independent t draws (step 3 above).
 
 There are no p-values. A difference is significant at level $1 - c$ if its interval excludes 0. A one-sided test at level $\alpha$, e.g. whether $a$ is worse than $b$, uses the interval at $c = 1 - 2\alpha$.
 
-All models of both methods must have the same segments, sequences, attributes and null policy.
+All models of both methods must have the same segments, road sequences and positions along them, attributes, null policy and maximum block length.
 
 ## Interpreting results
 
@@ -218,7 +220,7 @@ All models of both methods must have the same segments, sequences, attributes an
 - **Scores on a split that a model used** (`split_use`) are not of held-out data: those on a training split are not comparable with held-out scores, and those on an early stopping split are optimistic.
 - **Invalid attribute predictions.** With `first_class`, every model is scored on the same segments, but an invalid attribute prediction counts as class 0, which is often, but not always, the most common class. With `exclude`, the scores measure skill when the response is usable, and must be read together with the number of invalid attribute predictions (`num_invalid` in the JSON documents).
 
-Simulations on the Vietnam labels with synthetic predictors (2026-10-01, about 200 repetitions each) support the design of the intervals:
+Simulations on the Vietnam labels with synthetic predictors (2026-10-01, about 200 repetitions each) support the design of the intervals. They resampled whole road sequences, before the sequence blocks:
 
 - **Model variation is not negligible.** With 3–5 models per method, intervals of $\Delta$ amF1 over road sequences alone contained the true difference in only 18–55 % of the repetitions. With the t term, they did so in 97–100 %, so the intervals are conservative. A bootstrap over the models, instead of the t term, reached only 80–89 %, since 3–5 values say little about their spread.
 - **Single models.** Intervals of the difference of two single models covered the true difference in 85–96 %.

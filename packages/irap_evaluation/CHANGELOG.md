@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Breaking changes
+- **The bootstrap resamples sequence blocks of at most 1 km**, in sequence pieces split at gaps over 100 m, instead of whole road sequences. The intervals and the fingerprints of all evaluation sets change.
+- `EvaluationSet.segment_placement` (`SegmentPlacement`) replaces `sequence_ids`, `segment_sequence_ids` and `segment_sequence_indices`, and `EvaluationResult` has the field `max_block_length_m`.
+
+### New
+- `max_block_length_m` of `evaluate_predictions` (`--max-block-length-m`), the module `sequence_blocks` (`SegmentPlacement`, `compute_segment_placement`, `assign_sequence_blocks`) and `EvaluationResult.num_blocks`.
+
 ## 0.8.0 (2026-12-04)
 
 Requires irap_data 0.10.0.

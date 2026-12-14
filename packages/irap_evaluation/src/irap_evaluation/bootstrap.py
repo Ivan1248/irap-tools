@@ -1,8 +1,10 @@
 """Confidence intervals of methods and of their differences.
 
-Each resample draws road sequences with replacement and recomputes the metrics of each model from
-the per-sequence statistics (`resample_model_metrics`). The resampled values of a method add the
-uncertainty of the mean over its models with a Student-t draw (`combine_model_resamples`).
+Each resample draws sequence blocks (`sequence_blocks.SegmentPlacement.get_sequence_blocks`) with
+replacement and recomputes the metrics of each model from the per-block statistics
+(`resample_model_metrics`).
+The resampled values of a method add the uncertainty of the mean over its models with a Student-t
+draw (`combine_model_resamples`).
 Intervals are percentiles of the resampled values (`compute_percentile_interval`), and comparisons
 are those of the differences of two methods on the same resamples
 (`compute_resampled_differences`). `docs/evaluation.md#confidence-intervals` defines them.
@@ -68,7 +70,7 @@ def draw_group_weights(num_groups: int, num_resamples: int,
         ValueError: If there are no groups, e.g. for an empty evaluation set, or no resamples.
     """
     if num_groups < 1:
-        raise ValueError("The evaluation set has no road sequences to resample.")
+        raise ValueError("The evaluation set has no sequence blocks to resample.")
     if num_resamples < 1:
         raise ValueError(f"At least one resample is required, got {num_resamples}.")
     return rng.multinomial(num_groups, np.full(num_groups, 1 / num_groups), size=num_resamples)
@@ -79,7 +81,7 @@ def _draw_model_t_values(num_models: int, num_resamples: int, method_name: str,
     """Draw (num_resamples,) Student-t(num_models - 1) values, or return None for a single model.
 
     They are drawn from a stream of `seed` and `method_name`, which is independent of the road
-    sequences (`draw_group_weights`) and of the draws of other methods.
+    blocks (`draw_group_weights`) and of the draws of other methods.
     """
     if num_models == 1:
         return None
@@ -133,11 +135,11 @@ def _check_confidence(confidence: float) -> None:
 def resample_model_metrics(result: EvaluationResult,
                            metric_names: T.Sequence[str] | None = None, *,
                            num_resamples: int = 1000, seed: int = 0) -> MetricValues[np.ndarray]:
-    """Compute the metrics of a model in each resample of the road sequences of its evaluation
-    set: (num_resamples,) float arrays.
+    """Compute the metrics of a model in each resample of the sequence blocks of its evaluation set:
+    (num_resamples,) float arrays.
 
-    The resamples depend only on `seed`, `num_resamples` and the number of road sequences, so
-    they are the same for all models on an evaluation set, which pairs comparisons of methods.
+    The resamples depend only on `seed`, `num_resamples` and the number of sequence blocks, so they
+    are the same for all models on an evaluation set, which pairs comparisons of methods.
 
     Args:
         metric_names: None means the metrics of `result`.
@@ -145,7 +147,7 @@ def resample_model_metrics(result: EvaluationResult,
     Raises:
         ValueError: If the evaluation set is empty, or `num_resamples` < 1.
     """
-    weights = draw_group_weights(len(result.evaluation_set.sequence_ids), num_resamples,
+    weights = draw_group_weights(result.num_blocks, num_resamples,
                                  np.random.default_rng(seed))
     return compute_grouped_metrics(
         result.statistics, result.metrics.names if metric_names is None else metric_names,
@@ -212,7 +214,7 @@ def compute_bootstrap_intervals(
 
     Args:
         models: The results of the models of the method. With a single model, the intervals
-            cover only the sampling of road sequences, and can be attached to it with
+            cover only the sampling of sequence blocks, and can be attached to it with
             `dataclasses.replace(result, intervals=...)`.
 
     Raises:
@@ -234,7 +236,7 @@ def compare_methods(
     confidence: float = 0.95,
     seed: int = 0,
 ) -> MetricValues[MetricDifference]:
-    """Compare two methods on the same resampled road sequences.
+    """Compare two methods on the same resampled sequence blocks.
 
     Args:
         models_a: The results of the models of method a.
