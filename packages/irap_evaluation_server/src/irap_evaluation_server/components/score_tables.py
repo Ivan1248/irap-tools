@@ -39,6 +39,7 @@ from ..methodology import (
 )
 from .formatting import (
     make_link_html,
+    make_metric_name_html,
     make_method_link_html,
     make_model_link_html,
     make_table_html,
@@ -437,7 +438,7 @@ def _make_sortable_metric_header_html(metric_name: str, is_sorted: bool) -> str:
     escaped_name = html.escape(metric_name)
     return (f'<th class="number sortable{" sorted" if is_sorted else ""}"'
             f' data-sort="{escaped_name}"{make_title_attribute(ie.describe_metric(metric_name))}>'
-            f'{escaped_name}{" ▾" if is_sorted else ""}</th>')
+            f'{make_metric_name_html(metric_name)}{" ▾" if is_sorted else ""}</th>')
 
 
 def make_method_table_html(rows: T.Sequence[MethodScores],
@@ -761,7 +762,7 @@ def _make_attribute_scores_table_html(scores: MethodScores, resamples: RowResamp
     invalid_header = ("Invalid predictions" if scores.num_models == 1
                       else "Invalid predictions (mean)")
     headers = [sorting.make_unsorted_header_html("Attribute"),
-               *(sorting.make_column_header_html(html.escape(n), ie.describe_metric(n), n)
+               *(sorting.make_column_header_html(make_metric_name_html(n), ie.describe_metric(n), n)
                  for n in metric_names),
                sorting.make_column_header_html(invalid_header, "", _NUM_INVALID_SORT_KEY)]
     return make_table_html_from_header("".join(headers), attribute_rows)
@@ -783,7 +784,7 @@ def make_model_scores_html(scores: MethodScores, resamples: RowResamples, confid
     if scores.metrics is None:
         return f'<div class="error">{html.escape(scores.error or "")}</div>'
     aggregate_rows = [f"<tr><td{make_title_attribute(ie.describe_metric(n))}>"
-                      f"{html.escape(n)}</td>"
+                      f"{make_metric_name_html(n)}</td>"
                       f"{_make_row_value_cell_html(scores, resamples, n, confidence)}</tr>"
                       for n in shown_metrics.aggregate_names if n in scores.metrics.aggregates]
     aggregate_table = make_table_html(["Metric", "Value"], aggregate_rows,

@@ -46,8 +46,10 @@ _logger = logging.getLogger(__name__)
 ScoringStatus = T.Literal["scored", "failed", "error"]
 
 #: The attribute aggregates that are scored in addition to the defaults of irap_evaluation
-#: (`irap_evaluation.get_default_metric_names`), e.g. for result tables.
-ADDED_AGGREGATE_METRIC_NAMES = ("amF1_supp1", "amF1_supp100", "totnc_{R>0}", "aminR", "aECE")
+#: (`irap_evaluation.get_default_metric_names`), e.g. for result tables. The `_lp` versions are
+#: over the classes that are labeled or predicted, for comparison with earlier results.
+ADDED_AGGREGATE_METRIC_NAMES = ("amF1_lp", "amP_lp", "amR_lp", "aMRP90_lp", "amF1_supp100",
+                                "totnc_{R>0}", "aminR", "aECE")
 
 
 def get_scored_metric_names(output_kind: ie.OutputKind) -> tuple[str, ...]:

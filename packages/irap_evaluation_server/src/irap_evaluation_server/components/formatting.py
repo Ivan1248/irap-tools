@@ -81,6 +81,42 @@ def format_evaluation_set_title(name: str, context_window_text: str) -> str:
     return f"{EVALUATION_SET_LABELS[name]}, context offsets {context_window_text}"
 
 
+#: The mark of a class set (`irap_evaluation.ClassSet`) after the base of a metric name, e.g.
+#: amF1' for `amF1_lp`, as in the iRAP-Vietnam paper.
+_CLASS_SET_MARKS: dict[ie.ClassSet, str] = {"labeled": "", "labeled_or_predicted": "'",
+                                            "all": "*"}
+_OPERATOR_SYMBOLS = {"<=": "≤", ">=": "≥"}
+
+
+def _split_metric_name(metric_name: str) -> tuple[str, list[str]]:
+    """Split a metric name into its head, the prefix and the base with the mark of its class set
+    (`_CLASS_SET_MARKS`), and the restrictions of its classes, e.g. ("amF1'", ["supp≥5"]) for
+    `amF1_lp_supp5`. `_suppN` is written like the class condition `_{supp>=N}` that it equals."""
+    parsed = ie.parse_metric_name(metric_name)
+    head = (f"{parsed.attribute_aggregation or ''}{parsed.base}"
+            f"{_CLASS_SET_MARKS[parsed.class_set]}")
+    restrictions = [] if parsed.min_support is None else [f"supp≥{parsed.min_support}"]
+    if (condition := parsed.class_condition) is not None:
+        operator = _OPERATOR_SYMBOLS.get(condition.operator, condition.operator)
+        restrictions.append(f"{condition.per_class_metric}{operator}{condition.threshold:g}")
+    return head, restrictions
+
+
+def format_metric_name(metric_name: str) -> str:
+    """Format a metric name for plain text, e.g. a select option: "amF1' (supp≥5)" for
+    `amF1_lp_supp5` (`_split_metric_name`)."""
+    head, restrictions = _split_metric_name(metric_name)
+    return f"{head} ({', '.join(restrictions)})" if restrictions else head
+
+
+def make_metric_name_html(metric_name: str) -> str:
+    """Make the HTML of a metric name with its class restrictions as a subscript, e.g.
+    "amF1'<sub>supp≥5</sub>" for `amF1_lp_supp5` (`_split_metric_name`)."""
+    head, restrictions = _split_metric_name(metric_name)
+    subscript = f"<sub>{html.escape(', '.join(restrictions))}</sub>" if restrictions else ""
+    return f"{html.escape(head)}{subscript}"
+
+
 def make_link_html(path: str, text: str) -> str:
     return f'<a href="{html.escape(path)}">{html.escape(text)}</a>'
 

@@ -145,7 +145,8 @@ def main(argv: list[str] | None = None) -> None:
     register_scores_page(dataset_contexts, scoring_worker, sessions, display_settings)
     register_analysis_page(dataset_contexts, scoring_worker,
                            AlignedPredictionsCache(archive, scoring_worker.settings),
-                           LabelReviewStore(config.data_dir), map_error, sessions)
+                           LabelReviewStore(config.data_dir), map_error, sessions,
+                           display_settings)
     register_models_pages(archive, dataset_contexts, scoring_worker, sessions)
     register_model_page(archive, dataset_contexts, scoring_worker, sessions, display_settings)
     register_method_page(archive, dataset_contexts, scoring_worker, sessions, display_settings)

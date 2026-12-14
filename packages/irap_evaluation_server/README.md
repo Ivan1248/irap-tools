@@ -13,7 +13,7 @@ A web app that stores model predictions, scores them, and compares, analyses and
 | Datasets | `/datasets` | The statistics of a dataset on the full set or the reference set: its splits, the labels of the attributes of a split, and the classes of an attribute in each split. The class statistics of a private split only for accounts with full access to the dataset. Below them, the [dataset download](#dataset-downloads) for signed-in accounts, their download tokens, and for admins the logs. |
 | Action log | `/actions` | All changes, with the name of the user. Writers only. |
 | Accounts | `/accounts` | The accounts, their permissions and their download grants. Admins only, in the Admin menu. |
-| Shown metrics | `/shown-metrics` | The attribute averages and totals that the pages show. Admins only, in the Admin menu. |
+| Shown metrics | `/shown-metrics` | The main metric, and the attribute averages and totals that the pages show. Admins only, in the Admin menu. |
 
 Anyone who can open the app can view it and download prediction files, scores and coding tables. Changes need a signed-in [account](#accounts) with write permission.
 
@@ -61,7 +61,7 @@ The data directory holds:
 - `uploads/`: uploaded files that are not stored yet, removed at start, and at the start of another upload if they are older than 24 h,
 - `vendor/`: the map libraries and MathJax,
 - `accounts.sqlite3`: the [accounts](#accounts), and the grants, tokens and logs of the [dataset downloads](#dataset-downloads),
-- `display_settings.sqlite3`: the [shown metrics](#shown-metrics),
+- `display_settings.sqlite3`: the main metric and the [shown metrics](#shown-metrics),
 - `label_reviews.sqlite3`: the [label reviews](#label-reviews),
 - `nicegui_storage/` and `storage_secret.txt`: NiceGUI's per-browser storage, e.g. of the signed-in account, and the key of its session cookie. Deleting the key signs out all users.
 
@@ -79,7 +79,7 @@ Users register and sign in with the links in the top bar. Each account has one p
 |---|---|
 | view | View and download, like visitors without an account. |
 | write | Also upload, replace and delete prediction files, delete models and methods, edit descriptions and method display names, create ensembles, review labels, and see the action log. |
-| admin | Also change the permissions of accounts and remove them on the Accounts page, grant [dataset downloads](#dataset-downloads) and download every offered dataset in full, choose the [shown metrics](#shown-metrics), and see the per-class scores of [private splits](#private-splits). |
+| admin | Also change the permissions of accounts and remove them on the Accounts page, grant [dataset downloads](#dataset-downloads) and download every offered dataset in full, choose the main metric and the [shown metrics](#shown-metrics), and see the per-class scores of [private splits](#private-splits). |
 
 The first account to register is an admin, and later accounts get view permission. The app refuses to remove the last admin or to take away its admin permission.
 
@@ -281,7 +281,7 @@ To keep a copy, download the prediction files of a model, e.g. an ensemble, as o
 
 ## Scoring
 
-A background thread scores each new prediction file on its evaluation sets, with the defaults of `irap-eval evaluate` and 1000 bootstrap resamples (`scoring.ScoringSettings`). Attributes and segments that a file does not predict count as invalid predictions (`--missing-attribute-policy invalid`, `--missing-segment-policy invalid`), so all models are scored on the same attributes and segments. Besides the default metrics of `irap-eval evaluate`, it scores `amF1_supp1`, `amF1_supp100`, `totnc_{R>0}` (the total over attributes of the number of classes with a recall above 0), `aminR` and, for probabilistic predictions, `aECE` (`scoring.ADDED_AGGREGATE_METRIC_NAMES`), which the pages hide by default ([shown metrics](#shown-metrics)).
+A background thread scores each new prediction file on its evaluation sets, with the defaults of `irap-eval evaluate` and 1000 bootstrap resamples (`scoring.ScoringSettings`). Attributes and segments that a file does not predict count as invalid predictions (`--missing-attribute-policy invalid`, `--missing-segment-policy invalid`), so all models are scored on the same attributes and segments. Besides the default metrics of `irap-eval evaluate`, it scores `amF1_lp`, `amP_lp`, `amR_lp` and `aMRP90_lp` (over the classes that are labeled or predicted, as Kačan et al. and earlier versions of the server, for comparison with earlier results), `amF1_supp100`, `totnc_{R>0}` (the total over attributes of the number of classes with a recall above 0), `aminR` and, for probabilistic predictions, `aECE` (`scoring.ADDED_AGGREGATE_METRIC_NAMES`), which the pages hide by default ([shown metrics](#shown-metrics)). The tables of each attribute's scores show the per-attribute `_lp` metrics whose averages are shown.
 
 `scores.sqlite3` stores the attribute averages and totals and their per-attribute values, and their values in each bootstrap resample of sequence blocks (`irap_evaluation.resample_model_metrics`), as float32: about 2.6 MB per file and evaluation set on Vietnam (18 aggregates and their values of 35 attributes, 1000 resamples). All files on an evaluation set share the resamples. So the pages compute means over models, intervals and paired comparisons of methods from the stored values, also over any subset of attributes, as `irap-eval evaluate` and `irap-eval compare` compute them (see [confidence intervals](../irap_evaluation/docs/evaluation.md#confidence-intervals)).
 
@@ -320,7 +320,7 @@ Their per-attribute tables show mF1, mP, mR, MCC, the accuracy A, `MRP90` and th
 
 ### Shown metrics
 
-On the Shown metrics page, admins can show or hide any attribute average or total except the main metric, amF1. The default metrics of `irap-eval evaluate` are shown by default, and those that the server adds (`method_ranking.DEFAULT_HIDDEN_METRIC_NAMES`) are hidden. `display_settings.sqlite3` stores the choices of the admins, which override the defaults, also a choice equal to the default. Hiding an aggregate also hides its per-attribute metric, e.g. aBrier hides Brier. Hidden metrics are left out of the columns and the sort and View options of the Scores page, the tables of the Method and Model pages, and the metric list of the Methodology page. A link with a hidden metric (`sort` or `metric`) is refused. Files are scored as before, and the downloaded scores have all metrics, so a metric that is shown again appears at once. Open pages show a change after a reload.
+On the Shown metrics page, admins choose the main metric, amF1 by default (`method_ranking.DEFAULT_MAIN_METRIC`), from the attribute averages and totals. It is always shown, as the first column and the default sort of the Scores page (a link without `sort`), it orders the models on the Analysis page, and the Methodology page names it as the primary metric, so it should be chosen before methods are compared. Admins can show or hide the other attribute averages and totals. The default metrics of `irap-eval evaluate` are shown by default, and those that the server adds (`method_ranking.DEFAULT_HIDDEN_METRIC_NAMES`) are hidden. `display_settings.sqlite3` stores the choices of the admins, which override the defaults, also a choice equal to the default. Hiding an aggregate also hides its per-attribute metric, e.g. aBrier hides Brier. Hidden metrics are left out of the columns and the sort and View options of the Scores page, the tables of the Method and Model pages, and the metric list of the Methodology page. A link with a hidden metric (`sort` or `metric`) is refused. Files are scored as before, and the downloaded scores have all metrics, so a metric that is shown again appears at once. Open pages show a change after a reload.
 
 ## Analysis
 
@@ -379,7 +379,7 @@ irap_evaluation_server/
 ├─ download_builds.py       The builds of the dataset downloads: tar files, checksums and manifest
 ├─ download_catalog.py      DownloadCatalog: the served builds, and the checks of a download request
 ├─ build_download.py        The irap-eval-server-build-download command
-├─ display_settings.py      The shown metrics, which admins choose
+├─ display_settings.py      The main metric and the shown metrics, which admins choose
 ├─ uploads.py               The checks of uploaded files and .zip archives, and their planned updates
 ├─ model_listing.py         The models of the Models and Method pages, grouped by method
 ├─ scoring.py               Scoring settings and the score cache
