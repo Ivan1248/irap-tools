@@ -19,6 +19,7 @@ _ACTION_DETAIL_LABELS = {"file_name": "File", "archive_member": "File in the arc
                          "replaced_submission_id": "Replaced file",
                          "members": "Members", "segment_combination": "Combined segments",
                          "attribute_combination": "Combined attributes",
+                         "class_pseudo_count": "Class pseudo count",
                          "old_description": "Old description", "description": "Description",
                          "old_display_name": "Old display name", "display_name": "Display name",
                          "split": "Split", "by": "Part of",
@@ -260,7 +261,8 @@ def _make_action_details_html(details: T.Mapping[str, T.Any]) -> str:
 
 #: The text of each `archive.ActionKind` and of the action that did another, its detail "by"
 #: (e.g. `ModelArchive.delete_method`), in the action log.
-_ACTION_TEXTS = {"upload": "upload", "ensemble": "ensemble", "delete": "delete file",
+_ACTION_TEXTS = {"upload": "upload", "ensemble": "ensemble", "baseline": "add baseline",
+                 "delete": "delete file",
                  "delete_model": "delete model", "edit_description": "edit description",
                  "edit_method_display_name": "edit method display name",
                  "edit_training_data": "edit training data", "delete_method": "delete method"}

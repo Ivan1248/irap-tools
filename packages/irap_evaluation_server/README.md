@@ -5,7 +5,7 @@ A web app that stores model predictions, scores them, and compares, analyses and
 | Page | Path | Content |
 |---|---|---|
 | Scores | `/scores` (start page) | The methods of a dataset split, ranked by an attribute average or total or by a per-attribute metric, with intervals and differences from a reference method. |
-| Models | `/models` | The models of each dataset by method, with their prediction files, a filter, the upload form and the [ensemble](#ensembles) form. |
+| Models | `/models` | The models of each dataset by method, with their prediction files, a filter, the upload form, the [ensemble](#ensembles) form and the [baselines](#baselines) panel. |
 | Model | `/models/<id>` | A model's prediction files, scores and coding-table export, and its actions for writers. |
 | Method | `/methods?dataset=<dataset>&method=<method>` | A method's models, the scores of their mean and of each model, its display name and description, and the actions of its models. Method names in the tables link to it. |
 | Analysis | `/analysis` | A model's predictions for one attribute, optionally compared with a second model: confusion matrix, class analysis, review curve, map, segment details, and candidate labeling errors with label reviews. |
@@ -78,7 +78,7 @@ Users register and sign in with the links in the top bar. Each account has one p
 | Permission | Can |
 |---|---|
 | view | View and download, like visitors without an account. |
-| write | Also upload, replace and delete prediction files, delete models and methods, edit descriptions and method display names, create ensembles, review labels, and see the action log. |
+| write | Also upload, replace and delete prediction files, delete models and methods, edit descriptions and method display names, create ensembles, add baselines, review labels, and see the action log. |
 | admin | Also change the permissions of accounts and remove them on the Accounts page, grant [dataset downloads](#dataset-downloads) and download every offered dataset in full, choose the main metric and the [shown metrics](#shown-metrics), and see the per-class scores of [private splits](#private-splits). |
 
 The first account to register is an admin, and later accounts get view permission. The app refuses to remove the last admin or to take away its admin permission.
@@ -359,6 +359,15 @@ The "Create an ensemble" form of the Models page creates the weighted mean of th
 - Members that predict different segments or attributes are refused by default. The form can instead combine the segments and attributes that every member predicts, or all that any member predicts, where one that a member does not predict counts as invalid (`irap_evaluation.MemberCombination`). Members with different context offsets or in-split offsets predict different segments. With all attributes, an attribute that only one member predicts is that member's prediction.
 - Its files are checked, confirmed and scored like uploads. The action log records the members, weights and combinations of segments and attributes. If a member's file changes before the ensemble is stored, the ensemble is refused and can be created again.
 
+## Baselines
+
+The "Add baselines" panel of the Models page adds the uninformed baselines of a dataset (`baseline_models`), which `irap-eval baselines` writes as files ([`irap_evaluation` docs](../irap_evaluation/docs/evaluation.md#baselines)). They are made from the class frequencies of the `train` split, with the class pseudo count 1:
+
+- `Prior/seed0` predicts the frequencies as the distribution of every segment. Its predictions do not depend on the seed.
+- `PriorRandom/seed0` to `seed9` each predict a class drawn from the frequencies for every segment.
+
+Each model has a file for the full set of every labeled split but `train`. They are stored together, with the action "add baseline", and scored like uploads. Adding them again, e.g. after the labels have changed, replaces all their files after a confirmation. The score tables mark the methods `Prior` and `PriorRandom` as baselines, also those of uploaded files.
+
 ## Coding tables
 
 The Model page downloads the prediction files of the chosen splits as one iRAP coding table (`.xlsx` or `.csv`), as `irap-eval export-coding-table` does, with a coder name (default: the shown method name) and a coding date. An `.xlsx` table of probabilistic predictions has the probability of each exported code on a second sheet.
@@ -395,6 +404,7 @@ irap_evaluation_server/
 ├─ label_reviews.py         LabelReviewStore: corrections of labels, and their export as a prediction file
 ├─ vendor_libraries.py      The download of the libraries of the map and of MathJax
 ├─ ensembles.py             Ensembles of stored models
+├─ baseline_models.py       The uninformed baselines of a dataset, stored as models
 ├─ coding_table_export.py   The coding table of the prediction files of a model
 ├─ components/              Parts of the pages, e.g. the page frame, form controls, tables and the map
 ├─ pages/                   One module per page

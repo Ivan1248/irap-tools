@@ -120,6 +120,9 @@ td > .truncated-line { inline-size: 0; min-inline-size: 100%; }
 .data-table td.number {
   background: color-mix(in srgb, var(--accent) calc(var(--strength, 0) * 30%), transparent); }
 .interval { font-size: 11px; color: var(--muted); white-space: nowrap; }
+/* The row of a baseline in the method table (score_tables.py), whose name is set apart from the
+   methods. */
+.data-table tr.baseline > td:first-child { font-style: italic; }
 .score-tables { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px; }
 .attribute-options { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
                      gap: 2px 12px; margin-top: 6px; }

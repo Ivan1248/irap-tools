@@ -63,9 +63,9 @@ from .database import (
 
 _logger = logging.getLogger(__name__)
 
-#: The actions that add submissions: an upload, or an ensemble of stored models (see
-#: `ensembles`).
-AddingActionKind = T.Literal["upload", "ensemble"]
+#: The actions that add submissions: an upload, an ensemble of stored models (see `ensembles`),
+#: or a baseline model (see `baseline_models`).
+AddingActionKind = T.Literal["upload", "ensemble", "baseline"]
 ADDING_ACTION_KINDS: tuple[str, ...] = T.get_args(AddingActionKind)
 ActionKind = AddingActionKind | T.Literal[
     "delete", "delete_model", "edit_description", "edit_method_display_name",
@@ -729,23 +729,34 @@ class PlannedModelUpdate:
                 for note in new.notes]
 
     def apply(self, archive: "ModelArchive", *, submitter: str) -> list[Submission]:
-        """Apply the update (`ModelArchive.apply_model_update`) and discard it. Remove the
-        consumed files if the update is stored.
-
-        Raises:
-            ValueError: See `ModelArchive.apply_model_update`.
-        """
-        try:
-            submissions = archive.apply_model_update(self.update, submitter=submitter)
-        finally:
-            self.discard()
-        for path in self.consumed_paths:  # Unless moved into the archive.
-            path.unlink(missing_ok=True)
-        return submissions
+        """Apply the update (`apply_planned_model_updates`)."""
+        return apply_planned_model_updates(archive, [self], submitter=submitter)
 
     def discard(self) -> None:
         for path in self.temporary_paths:
             path.unlink(missing_ok=True)
+
+
+def apply_planned_model_updates(archive: "ModelArchive", planned: T.Sequence[PlannedModelUpdate],
+                                *, submitter: str) -> list[Submission]:
+    """Apply planned updates together (`ModelArchive.apply_model_updates`) and discard them.
+    Remove their consumed files if the updates are stored.
+
+    Returns:
+        The new submissions of all updates, in order.
+
+    Raises:
+        ValueError: See `ModelArchive.apply_model_updates`.
+    """
+    try:
+        submissions = archive.apply_model_updates([p.update for p in planned],
+                                                  submitter=submitter)
+    finally:
+        for p in planned:
+            p.discard()
+    for path in (path for p in planned for path in p.consumed_paths):  # Unless moved.
+        path.unlink(missing_ok=True)
+    return submissions
 
 
 class _DryRunFinished(Exception):
@@ -1303,7 +1314,7 @@ class ModelArchive:
                                    if replaces_all_files else {}),
             source_submissions=tuple(source_submissions))
         try:
-            self._apply(update, actor="dry run", is_dry_run=True)
+            self._apply([update], actor="dry run", is_dry_run=True)
         except _DryRunFinished:
             pass
         return update
@@ -1329,30 +1340,59 @@ class ModelArchive:
                 planned, the submissions of the model would differ (see `_check_model_invariant`),
                 or the models of the method could not be averaged (see `_check_method_invariant`).
         """
-        return self._apply(update, _check_actor(submitter), is_dry_run=False)
+        return self.apply_model_updates([update], submitter=submitter)
 
-    def _apply(self, update: ModelUpdate, actor: str, is_dry_run: bool) -> list[Submission]:
-        """Apply an update (`apply_model_update`), or, for a dry run, do its checks and
+    def apply_model_updates(self, updates: T.Sequence[ModelUpdate], *,
+                            submitter: str) -> list[Submission]:
+        """Apply updates of distinct models like `apply_model_update`, in one transaction, so
+        that either all are stored or none, e.g. the models of the baselines
+        (`baseline_models`). Each was planned alone (`plan_model_update`).
+
+        Returns:
+            The new submissions of all updates, in order.
+
+        Raises:
+            ValueError: If two updates are of the same model, and see `apply_model_update`.
+        """
+        identities = [(u.dataset, u.method_name, u.seed) for u in updates]
+        if len(set(identities)) < len(identities):
+            raise ValueError(f"The updates must be of distinct models: {identities}.")
+        return self._apply(updates, _check_actor(submitter), is_dry_run=False)
+
+    def _apply(self, updates: T.Sequence[ModelUpdate], actor: str,
+               is_dry_run: bool) -> list[Submission]:
+        """Apply updates (`apply_model_updates`), or, for a dry run, do their checks and
         writes in a transaction that is rolled back, without moving the files. A dry run ends
         with `_DryRunFinished`."""
-        file_sha256s = ([""] * len(update.new_submissions) if is_dry_run
-                        else [compute_file_sha256(new.file_path)
-                              for new in update.new_submissions])
+        # Before the transaction, which locks the database.
+        update_file_sha256s = [
+            [""] * len(update.new_submissions) if is_dry_run
+            else [compute_file_sha256(new.file_path) for new in update.new_submissions]
+            for update in updates]
+        new_submissions = [new for update in updates for new in update.new_submissions]
         moved_paths: list[tuple[Path, Path]] = []  # (target, source)
         try:
             with begin_write(self.database_path) as connection:
-                _check_sources_exist(connection, update.source_submissions)
-                model = self._update_model(connection, update, actor)
-                self._update_method_display_name(connection, model, update, actor)
-                _delete_replaced_submissions(connection, model, update, actor)
-                submission_ids = [
-                    self._insert_submission(connection, model, new, file_sha256, update, actor)
-                    for new, file_sha256 in zip(update.new_submissions, file_sha256s, strict=True)]
-                _check_model_invariant(connection, model.id)
-                _check_method_invariant(connection, model.dataset, model.method_name)
+                submission_ids, models = [], []
+                for update, file_sha256s in zip(updates, update_file_sha256s, strict=True):
+                    _check_sources_exist(connection, update.source_submissions)
+                    model = self._update_model(connection, update, actor)
+                    self._update_method_display_name(connection, model, update, actor)
+                    _delete_replaced_submissions(connection, model, update, actor)
+                    submission_ids += [
+                        self._insert_submission(connection, model, new, file_sha256, update,
+                                                actor)
+                        for new, file_sha256 in zip(update.new_submissions, file_sha256s,
+                                                    strict=True)]
+                    models.append(model)
+                for model in models:
+                    _check_model_invariant(connection, model.id)
+                for dataset, method_name in dict.fromkeys(
+                        (m.dataset, m.method_name) for m in models):
+                    _check_method_invariant(connection, dataset, method_name)
                 if is_dry_run:
                     raise _DryRunFinished()
-                for new, submission_id in zip(update.new_submissions, submission_ids):
+                for new, submission_id in zip(new_submissions, submission_ids, strict=True):
                     target_path = self.get_predictions_path(submission_id)
                     # A directory left by a crash between the move and COMMIT is overwritten.
                     target_path.parent.mkdir(exist_ok=True)

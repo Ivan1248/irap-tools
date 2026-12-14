@@ -1,19 +1,27 @@
-"""The Models page (the list of models with the upload form and the form that creates an ensemble
-of selected models), and the endpoints for uploading and downloading prediction files."""
+"""The Models page (the list of models with the upload form, the form that creates an ensemble of
+selected models, and the panel that adds the baselines of a dataset), and the endpoints for
+uploading and downloading prediction files."""
 
 import dataclasses as dc
 import functools
 import typing as T
 from pathlib import Path
 
+import irap_evaluation as ie
 from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse, RedirectResponse
+from irap_data.metadata import TRAINING_SPLIT
 from nicegui import app, run, ui
 
 from ..accounts import can_write
 from ..archive import ModelArchive, get_download_file_name
+from ..baseline_models import (
+    CLASS_PSEUDO_COUNT,
+    NUM_PRIOR_RANDOM_MODELS,
+    prepare_baselines,
+)
 from ..components.account_sessions import AccountSessions
-from ..components.changes import store_model_update
+from ..components.changes import store_model_update, store_model_updates
 from ..components.downloads import PARQUET_MEDIA_TYPE
 from ..components.ensemble_form import EnsembleForm
 from ..components.formatting import make_code_spans_html
@@ -32,7 +40,11 @@ from ..components.native_controls import (
     set_native_input_placeholder,
     set_status,
 )
-from ..components.page_frame import create_page_frame, create_write_permission_panel
+from ..components.page_frame import (
+    create_collapsible_panel,
+    create_page_frame,
+    create_write_permission_panel,
+)
 from ..components.routes import (
     MODELS_PAGE_PATH,
     PREDICTIONS_DOWNLOAD_PATH,
@@ -260,6 +272,71 @@ def _create_upload_form(archive: ModelArchive,
         status_label = ui.label().classes("muted")
 
 
+def _create_baselines_panel(archive: ModelArchive,
+                            dataset_contexts: T.Mapping[str, DatasetContext],
+                            worker: ScoringWorker, get_actor: T.Callable[[], str],
+                            on_added: T.Callable[[], T.Awaitable[None]]) -> None:
+    """Create the collapsed panel that adds the baselines of a dataset
+    (`baseline_models.prepare_baselines`), or replaces them, after the user confirms the
+    replaced files.
+
+    Args:
+        get_actor: Returns the name of the signed-in account that can write, or raises
+            `ValueError`.
+        on_added: Awaited after the baselines are stored, e.g. to show them in the table.
+    """
+    selected_dataset = next(iter(dataset_contexts), "")
+
+    def set_dataset(name: str) -> None:
+        nonlocal selected_dataset
+        selected_dataset = name
+
+    async def on_add_clicked() -> None:
+        try:
+            actor = get_actor()
+        except ValueError as e:
+            set_status(status_label, str(e), is_error=True)
+            return
+        context = dataset_contexts[selected_dataset]
+        client = ui.context.client
+        set_status(status_label, f"Making the baselines of {context.name}…")
+        set_native_button_enabled(add_button, False)
+        try:
+            added = await store_model_updates(
+                functools.partial(prepare_baselines, archive, context,
+                                  missing_segment_policy=worker.settings.missing_segment_policy),
+                lambda _: f"Baselines on {context.name}", archive=archive, worker=worker,
+                submitter=actor, status_label=status_label)
+        finally:
+            if not client.is_deleted:
+                set_native_button_enabled(add_button, True)
+        if added is None or client.is_deleted:  # Refused, or the server is stopping.
+            return
+        if not added:  # Cancelled.
+            set_status(status_label, "The baselines are not stored.")
+            return
+        num_models = len({s.model.id for s in added})
+        splits = ", ".join(dict.fromkeys(s.split for s in added))
+        set_status(status_label, f"Added {num_models} models on the splits {splits}. They are"
+                                 f" scored in the background.")
+        await on_added()
+
+    with create_collapsible_panel("Add baselines"):
+        ui.label(f"Uninformed baselines, made from the class frequencies of the"
+                 f" {TRAINING_SPLIT} split without images: {ie.PRIOR_METHOD_NAME} predicts the"
+                 f" frequencies as the distribution of every segment, and each of the"
+                 f" {NUM_PRIOR_RANDOM_MODELS} {ie.PRIOR_RANDOM_METHOD_NAME} models a class drawn"
+                 f" from them. The class pseudo count is {CLASS_PSEUDO_COUNT:g}. They predict"
+                 f" the full sets of the labeled splits but {TRAINING_SPLIT}. Adding them again,"
+                 f" e.g. after the labels have changed, replaces their files, which are deleted"
+                 f" permanently.").classes("muted")
+        with ui.element("div").classes("form-row items-center"):
+            create_native_select("Dataset", {n: n for n in dataset_contexts}, selected_dataset,
+                                 set_dataset)
+            add_button = create_native_button("Add", on_add_clicked)
+            status_label = ui.label().classes("muted")
+
+
 @dc.dataclass(frozen=True)
 class _ModelsView:
     """What the Models page shows, which its URL keeps.
@@ -431,6 +508,8 @@ def register_models_pages(archive: ModelArchive,
                     if can_write(account) else None)
             if form is not None:
                 form.set_models(_list_group_models(dataset_to_all_groups))
+                _create_baselines_panel(archive, dataset_contexts, worker,
+                                        sessions.require_writer_name, reload)
             with models_panel:
                 ui.label("Models").classes("section-title")
                 with ui.element("div").classes("form-row"):

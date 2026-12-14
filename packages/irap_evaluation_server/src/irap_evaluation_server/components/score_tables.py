@@ -18,6 +18,7 @@ import numpy as np
 from irap_evaluation.reports.evaluation_report import AGGREGATE_ATTRIBUTES
 
 from ..archive import get_description_summary
+from ..baseline_models import is_baseline_method
 from ..datasets import format_context_window
 from ..label_counts import AttributeLabelCounts
 from ..method_comparison import get_better_method
@@ -298,9 +299,12 @@ def _make_difference_html(difference: ie.MetricDifference, metric_name: str) -> 
 def _make_method_label_html(row: MethodScores, comparisons: ReferenceComparisons | None,
                             scope: ScoresScope) -> str:
     """Make the shown method name as a link to the Method page, cut off with a tooltip if it is
-    long (`truncated-name` in `styles.css`), and below it, whether it is the reference method,
-    used the split of the scores (`method_ranking.describe_split_use`) or has a single model."""
+    long (`truncated-name` in `styles.css`), and below it, whether it is a baseline
+    (`baseline_models.is_baseline_method`) or the reference method, used the split of the scores
+    (`method_ranking.describe_split_use`) or has a single model."""
     marks = []
+    if is_baseline_method(row.method_name):
+        marks.append("baseline")
     if comparisons is not None and row.method_name == comparisons.reference.method_name:
         marks.append("reference")
     if split_use := describe_split_use(get_method_split_use(row, scope.split), scope.split):
@@ -476,7 +480,9 @@ def make_method_table_html(rows: T.Sequence[MethodScores],
         cells = _make_row_cells_html(row, metric_cells, len(metric_names))
         # Cut off, so that a long first line does not widen the table.
         description = make_truncated_name_html(get_description_summary(row.description))
-        html_rows.append(f"<tr><td>{_make_method_label_html(row, comparisons, scope)}</td>"
+        row_class = ' class="baseline"' if is_baseline_method(row.method_name) else ""
+        html_rows.append(f"<tr{row_class}>"
+                         f"<td>{_make_method_label_html(row, comparisons, scope)}</td>"
                          f"<td>{_make_model_links_html(row, scope)}</td>{cells}"
                          f"<td>{html.escape(', '.join(row.submitters))}</td>"
                          f"<td>{_make_notes_html(row, evaluation_set)}</td>"
