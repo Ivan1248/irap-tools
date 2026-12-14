@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.9.0 (2026-12-14)
+
+Requires irap_data 0.11.0.
 
 ### Breaking changes
 - **The bootstrap resamples sequence blocks of at most 1 km**, in sequence pieces split at gaps over 100 m, instead of whole road sequences. The intervals and the fingerprints of all evaluation sets change.
