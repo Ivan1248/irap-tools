@@ -19,6 +19,7 @@ from ..metadata import (
     compute_label_matrix,
     compute_num_segments_per_class,
     compute_preset_split_labels,
+    compute_road_span_m,
     get_dataset_preset,
     get_preset_vocabulary,
     get_segment_location,
@@ -326,7 +327,7 @@ class SelectionStatistics:
         num_without_sequence: The number of segments that are in no road sequence of
             `road_id_to_segment_id_sequence.json`. Each is counted as a sequence of its own.
         sequence_lengths: (S,) int64, the number of segments of each road sequence.
-        road_length_m: The summed length of the segments that have road data.
+        road_length_m: The length of road that the segments span (`compute_road_length_m`).
         distributions: One per attribute, in vocabulary order.
     """
 
@@ -362,22 +363,23 @@ def compute_selection_statistics(
         num_unlabeled=int((labels == IGNORE_LABEL_INDEX).all(axis=1).sum()),
         num_without_sequence=sum(sid not in metadata.sequence_index for sid in segment_ids),
         sequence_lengths=np.bincount(sequence_indices),
-        road_length_m=compute_road_length_m(segment_ids, metadata.segment_id_to_road_data),
+        road_length_m=compute_road_length_m(segment_ids, metadata),
         distributions=compute_attribute_distributions(vocabulary, labels, sequence_indices))
 
 
-def compute_road_length_m(segment_ids: T.Iterable[str],
-                          segment_id_to_road_data: T.Mapping[str, T.Mapping[str, T.Any]]) -> float:
-    """Return the summed length of the segments that have road data.
-
-    Args:
-        segment_id_to_road_data: `irap_data.metadata.IRAPMetadata.segment_id_to_road_data`.
+def compute_road_length_m(segment_ids: T.Collection[str], metadata: IRAPMetadata) -> float:
+    """Return the length of road that segments span (`irap_data.metadata.compute_road_span_m`).
+    A segment that is in no road sequence adds its own length, 0 without road data.
 
     Raises:
-        ValueError: If the road data of a segment has no location (`get_segment_location`).
+        ValueError: See `irap_data.metadata.compute_road_sequence_geometry`.
     """
-    return float(sum(get_segment_location(segment_id_to_road_data[s]).length_m
-                     for s in segment_ids if s in segment_id_to_road_data))
+    sequence_index = metadata.sequence_index
+    road_data = metadata.segment_id_to_road_data
+    return (compute_road_span_m((sequence_index[s] for s in segment_ids if s in sequence_index),
+                                metadata.road_id_to_sequence_geometry)
+            + sum(get_segment_location(road_data[s]).length_m for s in set(segment_ids)
+                  if s not in sequence_index and s in road_data))
 
 
 @dc.dataclass(frozen=True)

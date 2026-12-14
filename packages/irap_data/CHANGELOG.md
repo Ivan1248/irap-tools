@@ -4,6 +4,7 @@
 
 ### Added
 - The iRAP-Vietnam build `"iRAP-Vietnam-2026-12-13"`, without the filled-in roadside severity codes.
+- `IRAPMetadata.road_id_to_sequence_geometry`: positions along road sequences by chainage (`compute_road_sequence_geometry`, `compute_road_span_m`).
 - `reports.statistics.AttributeDistribution.missing_share`, `reports.formatting.format_sequence_length_range` and `format_road_length_km`.
 
 ## 0.10.0 (2026-12-04)

@@ -14,8 +14,8 @@ import numpy as np
 
 from . import document as rd
 from . import segment_map
-from ..metadata import (IRAPMetadata, get_dataset_preset, get_preset_vocabulary,
-                        is_unlabeled_split)
+from ..metadata import (MAX_GAP_WITHIN_SEQUENCE_PIECE_M, IRAPMetadata, get_dataset_preset,
+                        get_preset_vocabulary, is_unlabeled_split)
 from .formatting import (
     format_class_count,
     format_count,
@@ -193,9 +193,12 @@ def _compose_overview(statistics: DatasetStatistics, selection: SelectionKind,
             " three columns describe the"
             f" {description}: their"
             " road sequences in `road_id_to_segment_id_sequence.json`, where a segment in none"
-            " is a sequence of its own, and the summed length of those with road data."
-            " The totals add up the splits, so a road sequence with segments in two splits is"
-            " counted once in each."),
+            " is a sequence of its own, and the length of road that the segments span by the"
+            f" chainage, without gaps of over {MAX_GAP_WITHIN_SEQUENCE_PIECE_M:g} m and without"
+            " the coded segments outside the selection, e.g. of other splits"
+            " (`irap_data.metadata.compute_road_span_m`)."
+            " The totals add up the splits, so a road"
+            " sequence with segments in two splits is counted once in each."),
         table]
 
 

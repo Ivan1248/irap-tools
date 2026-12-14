@@ -367,8 +367,8 @@ class IRAPMetadata:
 
     Files that only some uses need (`unlabeled_segment_id_to_location`, `ncontext_segment_ids`)
     are read, and derived values (`segment_ids_with_image`, `sequence_index`,
-    `segment_coordinates`) computed, on first access. They are cached, so that the splits and
-    evaluation sets built from one metadata object share them.
+    `road_id_to_sequence_geometry`, `segment_coordinates`) computed, on first access. They are
+    cached, so that the splits and evaluation sets built from one metadata object share them.
     """
 
     metadata_dir: Path
@@ -402,6 +402,17 @@ class IRAPMetadata:
         """Segment ID -> `lat` and `lon` in degrees, for the unlabeled segments with a known
         location. Empty if the file is absent."""
         return _load_optional_json(self.metadata_dir / MetaFiles.UNLABELED_SEGMENT_ID_TO_LOCATION)
+
+    @functools.cached_property
+    def road_id_to_sequence_geometry(self) -> dict[str, "RoadSequenceGeometry"]:
+        """Road ID -> where the segments of its road sequence lie along it
+        (`compute_road_sequence_geometry`).
+
+        Raises:
+            ValueError: See `compute_road_sequence_geometry`.
+        """
+        return {road_id: compute_road_sequence_geometry(sequence, self.segment_id_to_road_data)
+                for road_id, sequence in self.road_id_to_segment_id_sequence.items()}
 
     @functools.cached_property
     def segment_coordinates(self) -> dict[str, tuple[float, float]]:
@@ -447,7 +458,9 @@ class SegmentLocation:
     """Where a segment lies on its road section."""
 
     section: str
-    distance_m: float  # from the start of the section
+    #: The chainage of the start of the segment along its section. In iRAP-BH, it continues
+    #: across the sections of a road sequence.
+    distance_m: float
     length_m: float
     latitude_deg: float
     longitude_deg: float
@@ -477,6 +490,156 @@ def get_segment_location(road_data: T.Mapping[str, T.Any]) -> SegmentLocation:
             length_m=1000 * float(fields["Length"]),
             latitude_deg=float(fields["Latitude"]), longitude_deg=float(fields["Longitude"]))
     raise ValueError(f"Road data without a known location layout. Keys: {sorted(road_data)}.")
+
+
+#: A gap without coded segments that is longer than this, in metres, splits a road sequence into
+#: sequence pieces (`RoadSequenceGeometry`). A shorter gap counts as road.
+MAX_GAP_WITHIN_SEQUENCE_PIECE_M = 100.0
+
+
+@dc.dataclass(frozen=True, eq=False)
+class RoadSequenceGeometry:
+    """Where the segments of a road sequence lie along it (`compute_road_sequence_geometry`).
+
+    The sequence pieces, the parts of the sequence, are separated by the gaps between
+    consecutive segments with road data that are longer than `MAX_GAP_WITHIN_SEQUENCE_PIECE_M`.
+    A sequence piece runs from the start of its first segment to the end of its last.
+
+    Attributes:
+        starts_m: (L,) float64 start of each segment along the sequence, in its order.
+        ends_m: (L,) float64 end of each segment. A segment without road data is a point, whose
+            start and end are its position.
+        sequence_piece_indices: (L,) int64 non-decreasing index of the sequence piece of each
+            segment.
+        has_road_data: (L,) bool, True for the segments with road data.
+    """
+
+    starts_m: np.ndarray
+    ends_m: np.ndarray
+    sequence_piece_indices: np.ndarray
+    has_road_data: np.ndarray
+
+    @property
+    def positions_m(self) -> np.ndarray:
+        """(L,) float64 position of the center of each segment."""
+        return (self.starts_m + self.ends_m) / 2
+
+    @property
+    def num_sequence_pieces(self) -> int:
+        return (int(self.sequence_piece_indices[-1]) + 1 if len(self.sequence_piece_indices)
+                else 0)
+
+    def get_sequence_piece_extents_m(self) -> tuple[np.ndarray, np.ndarray]:
+        """Return the (P,) float64 start and end of each sequence piece."""
+        return _compute_group_extents_m(self.sequence_piece_indices, self.starts_m, self.ends_m)
+
+    def get_sequence_piece_positions_m(self) -> tuple[np.ndarray, np.ndarray]:
+        """Return the (L,) float64 position of the center of each segment from the start of its
+        sequence piece, and the (L,) float64 length of its sequence piece."""
+        starts, ends = self.get_sequence_piece_extents_m()
+        return (self.positions_m - starts[self.sequence_piece_indices],
+                (ends - starts)[self.sequence_piece_indices])
+
+    def compute_span_m(self, segment_indices: T.Iterable[int]) -> float:
+        """Return the length of road that segments of the sequence span: the sum over their runs
+        of the distance from the start of the first segment of a run to the end of its last.
+        A run ends at the end of a sequence piece and before a segment with road data that is not
+        among the given ones, e.g. a segment of another split. So the frames without road data
+        and the short gaps between the segments of a run count, and the rest of the sequence does
+        not.
+
+        Args:
+            segment_indices: Indices into the sequence. A repeated index counts once.
+        """
+        is_given = np.zeros(len(self.starts_m), dtype=bool)
+        is_given[np.fromiter(segment_indices, dtype=np.int64)] = True
+        is_run_break = ((self.has_road_data & ~is_given)
+                        | (np.diff(self.sequence_piece_indices, prepend=-1) != 0))
+        run_starts, run_ends = _compute_group_extents_m(
+            np.cumsum(is_run_break)[is_given], self.starts_m[is_given], self.ends_m[is_given])
+        return float((run_ends - run_starts).sum())
+
+
+def _compute_group_extents_m(group_keys: np.ndarray, starts_m: np.ndarray,
+                             ends_m: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Return the (K,) smallest start and largest end of the segments of each group, in the
+    order of the K distinct `group_keys`, one per segment."""
+    _, groups = np.unique(group_keys, return_inverse=True)
+    num_groups = int(groups.max()) + 1 if groups.size else 0
+    starts, ends = np.full(num_groups, np.inf), np.full(num_groups, -np.inf)
+    np.minimum.at(starts, groups, starts_m)
+    np.maximum.at(ends, groups, ends_m)
+    return starts, ends
+
+
+def compute_road_sequence_geometry(
+        segment_ids: T.Sequence[str],
+        segment_id_to_road_data: T.Mapping[str, T.Mapping[str, T.Any]]) -> RoadSequenceGeometry:
+    """Place the segments of a road sequence along it by the chainage of their road data
+    (`get_segment_location`).
+
+    A segment with road data starts at its `distance_m` minus that of the first segment, and is
+    `length_m` long. A segment without road data, e.g. an unlabeled frame of iRAP-Vietnam, is a
+    point that is interpolated by sequence index between the centers of the segments with road
+    data around it, and is in the sequence piece of the one before it, also inside a gap that
+    separates sequence pieces. A sequence without road data, e.g. an `unlabeled:*` road of
+    iRAP-Vietnam, has all its segments at 0, in one sequence piece of length 0.
+
+    Args:
+        segment_ids: The road sequence, in its order.
+
+    Raises:
+        ValueError: If the chainage decreases along the sequence, if a sequence with road data
+            starts or ends with a segment without, or if the road data of a segment has no
+            location.
+    """
+    num_segments = len(segment_ids)
+    located = [i for i, s in enumerate(segment_ids) if s in segment_id_to_road_data]
+    if not located:
+        zeros = np.zeros(num_segments)
+        return RoadSequenceGeometry(zeros, zeros, np.zeros(num_segments, dtype=np.int64),
+                                    np.zeros(num_segments, dtype=bool))
+    if located[0] != 0 or located[-1] != num_segments - 1:
+        raise ValueError(f"The road sequence from {segment_ids[0]!r} to {segment_ids[-1]!r} starts"
+                         f" or ends with segments without road data.")
+    locations = [get_segment_location(segment_id_to_road_data[segment_ids[i]]) for i in located]
+    distances = np.array([location.distance_m for location in locations])
+    if (decreasing := np.flatnonzero(np.diff(distances) < 0)).size:
+        i = located[decreasing[0]]
+        raise ValueError(f"The chainage decreases along the road sequence from"
+                         f" {segment_ids[i]!r} to the next segment with road data.")
+    located_starts = distances - distances[0]
+    located_ends = located_starts + np.array([location.length_m for location in locations])
+    starts = np.interp(np.arange(num_segments), located, (located_starts + located_ends) / 2)
+    ends = starts.copy()
+    starts[located], ends[located] = located_starts, located_ends
+    # The tolerance keeps a gap of e.g. 100 m from exceeding the maximum by rounding.
+    is_piece_start = (located_starts[1:] - located_ends[:-1]
+                      > MAX_GAP_WITHIN_SEQUENCE_PIECE_M * (1 + 1e-9))
+    located_pieces = np.concatenate([[0], np.cumsum(is_piece_start)])
+    preceding_located = np.searchsorted(located, np.arange(num_segments), side="right") - 1
+    has_road_data = np.zeros(num_segments, dtype=bool)
+    has_road_data[located] = True
+    return RoadSequenceGeometry(starts, ends, located_pieces[preceding_located].astype(np.int64),
+                                has_road_data)
+
+
+def compute_road_span_m(
+        road_segments: T.Iterable[tuple[str, int]],
+        road_id_to_geometry: T.Mapping[str, RoadSequenceGeometry]) -> float:
+    """Return the length of road that segments span (`RoadSequenceGeometry.compute_span_m`),
+    summed over their road sequences, so that each sequence counts once.
+
+    Args:
+        road_segments: The road ID and the index in its road sequence of each segment, e.g. from
+            `IRAPMetadata.sequence_index`. A repeated segment counts once.
+        road_id_to_geometry: E.g. `IRAPMetadata.road_id_to_sequence_geometry`.
+    """
+    road_id_to_indices: dict[str, list[int]] = {}
+    for road_id, index in road_segments:
+        road_id_to_indices.setdefault(road_id, []).append(index)
+    return sum((road_id_to_geometry[road_id].compute_span_m(indices)
+                for road_id, indices in road_id_to_indices.items()), 0.0)
 
 
 # Labels ###########################################################################################
