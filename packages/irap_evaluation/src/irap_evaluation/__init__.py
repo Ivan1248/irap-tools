@@ -79,6 +79,8 @@ from .methods import (
 )
 from .metric_names import (
     ATTRIBUTE_TOTAL_METRICS,
+    CLASS_SET_METRICS,
+    CLASS_SET_SUFFIXES,
     IRAP_ATTRIBUTE_METRIC_NAMES,
     IRAP_MAIN_METRIC,
     MANUAL_REVIEW_PROPORTION_METRIC,
@@ -86,6 +88,7 @@ from .metric_names import (
     NUM_CALIBRATION_BINS,
     AttributeAggregation,
     ClassCondition,
+    ClassSet,
     ParsedMetricName,
     add_per_attribute_metric_names,
     can_compute_metric,
@@ -93,6 +96,7 @@ from .metric_names import (
     describe_metric,
     get_attribute_aggregate_name,
     get_attribute_average_name,
+    get_class_set_metric_name,
     get_irap_metric_names,
     is_count_metric,
     is_lower_better,

@@ -1,7 +1,7 @@
 """Metric names of the iRAP evaluation protocol: their form, parsing and descriptions.
 
-Metric names have the form `[a|tot]<base>[_suppN][_{<condition>}]`, with two levels of prefixes,
-at most one of each:
+Metric names have the form `[a|tot]<base>[_lp|_all][_suppN][_{<condition>}]`, with two levels of
+prefixes, at most one of each:
 
 1. Over attributes (`AttributeAggregation`): `a` averages a per-attribute metric, leaving out
    attributes where it is undefined (NaN), and `tot` totals a count of `ATTRIBUTE_TOTAL_METRICS`
@@ -18,10 +18,12 @@ is not a count) are not.
   and `MANUAL_REVIEW_METRICS`), e.g. an aggregation over classes, `nc`, the number of classes,
   or the per-class `supp`, the number of ground-truth examples of a class (its support). No base
   name starts with an attribute-level prefix, so names are parsed unambiguously.
-- The suffixes restrict the classes of an aggregation over classes or of `nc`
-  (`CLASS_SELECTION_METRICS`): `_suppN` to the classes with at least N ≥ 1 ground-truth
-  examples, and `_{<condition>}` to the classes that meet a condition on a per-class metric
-  (`ClassCondition`), e.g. `nc_{R>0}` and `mF1_supp1_{supp<10}`.
+- The suffixes select the classes of an aggregation over classes or of `nc`
+  (`CLASS_SELECTION_METRICS`). Without a suffix, they are the labeled classes. `_lp` and `_all`
+  select another class set (`ClassSet`), e.g. `mF1_lp`, also for the manual review proportion,
+  e.g. `MRP90_lp`. `_suppN` restricts them to the classes with at least N ≥ 1 ground-truth
+  examples, which are labeled in every class set, and `_{<condition>}` to the classes that meet a
+  condition on a per-class metric (`ClassCondition`), e.g. `nc_{R>0}` and `mF1_supp5_{supp<10}`.
 """
 
 import re
@@ -33,12 +35,27 @@ from .predictions import OutputKind
 # have several class conditions.
 SUPPORT_SUFFIX = "_supp"
 
+#: The classes that a metric of `CLASS_SET_METRICS` selects from, before the restrictions of its
+#: `_suppN` and `_{<condition>}` suffixes, for an attribute with ground-truth counts a_k and
+#: predicted counts â_k:
+#: - 'labeled' (no suffix): K_L = {k : a_k > 0}, the iRAP protocol. All models of an evaluation set
+#:   are averaged over the same classes, and a prediction of a class that is not labeled lowers
+#:   only the recall of the true class.
+#: - 'labeled_or_predicted' (`_lp`): K = {k : a_k > 0 or â_k > 0}, the default of scikit-learn's
+#:   macro-averages, which the code of Kačan et al. and the training-time evaluation of
+#:   `vidlu_irap_gaim` use. A single prediction of a class that is not labeled adds a class with
+#:   F1 = 0.
+#: - 'all' (`_all`): all classes of the attribute.
+ClassSet = T.Literal["labeled", "labeled_or_predicted", "all"]
+CLASS_SET_SUFFIXES: dict[ClassSet, str] = {
+    "labeled": "", "labeled_or_predicted": "_lp", "all": "_all"}
+
 #: Aggregations of a per-class metric over classes, by the prefix of their names: 'm' the mean,
 #: 'min' the minimum, 'max' the maximum and 'sum' the sum, e.g. 'mF1', 'minR', 'maxNLL' and
 #: 'sumR'. All aggregations of a per-class metric are over the same classes (see
 #: `describe_metric`). If no class is selected, the sum is 0, and the others are NaN. The classes
-#: of a per-class metric of predicted distributions, which is NaN for a class without examples,
-#: have examples (`ParsedMetricName.min_class_support`), so a sum has no NaN terms.
+#: of a per-class metric of predicted distributions are labeled (see `CLASS_SET_METRICS`), so a
+#: sum has no NaN terms.
 ClassAggregation = T.Literal["m", "min", "max", "sum"]
 #: The name of a per-class metric in the names of its aggregations -> the per-class metric.
 _CONFUSION_MATRIX_CLASS_METRICS = {"P": "P", "R": "R", "F1": "F1", "IoU": "IoU"}
@@ -81,7 +98,7 @@ PROBABILISTIC_METRICS = frozenset(
      *_PROBABILISTIC_AGGREGATE_METRICS})
 #: The metric of a simulated review (`metrics.compute_review_curve`): the fraction of the labeled
 #: examples that have to be reviewed, least confident first, for mF1 to reach
-#: `MANUAL_REVIEW_TARGET_MF1`.
+#: `MANUAL_REVIEW_TARGET_MF1`, with mF1 over the class set of the name, e.g. `MRP90_lp`.
 MANUAL_REVIEW_TARGET_MF1 = 0.9
 MANUAL_REVIEW_PROPORTION_METRIC = f"MRP{round(MANUAL_REVIEW_TARGET_MF1 * 100)}"
 #: Metrics computed from the confidences of predicted distributions.
@@ -94,6 +111,12 @@ LOWER_IS_BETTER_METRICS = DISTRIBUTION_METRICS
 CLASS_COUNT_METRICS = frozenset({"nc"})
 #: Metrics over a selection of classes, which a support threshold and a class condition restrict.
 CLASS_SELECTION_METRICS = frozenset(CLASS_AGGREGATE_METRICS) | CLASS_COUNT_METRICS
+#: Metrics that have a class set (`ClassSet`): those over classes of the confusion matrix, and the
+#: manual review proportion, whose mF1 is over a class set. The aggregations of the per-class
+#: metrics of predicted distributions, e.g. `mNLL`, are over labeled classes only, since the
+#: metrics are undefined for classes without examples.
+CLASS_SET_METRICS = (frozenset(_CONFUSION_MATRIX_AGGREGATE_METRICS) | CLASS_COUNT_METRICS
+                     | MANUAL_REVIEW_METRICS)
 KNOWN_BASE_METRICS = CONFUSION_MATRIX_METRICS | DISTRIBUTION_METRICS | CLASS_COUNT_METRICS
 #: Metrics that count something, so that neither higher nor lower values are better.
 COUNT_METRICS = frozenset({"n", "supp", *CLASS_COUNT_METRICS})
@@ -105,10 +128,9 @@ AttributeAggregation = T.Literal["a", "tot"]
 #: other metrics, e.g. of F1 values, has no meaning.
 ATTRIBUTE_TOTAL_METRICS = frozenset({"n", *CLASS_COUNT_METRICS})
 
-# The iRAP protocol.
+# The iRAP protocol, whose means over classes are over the labeled classes (`ClassSet`).
 IRAP_ATTRIBUTE_METRIC_NAMES = ("mF1", "mP", "mR", "MCC")
 IRAP_MAIN_METRIC = "mF1"
-IRAP_IGNORE_MISSING_CLASSES = True
 IRAP_CLASS_SUPPORT_THRESHOLDS = (5, 10)
 
 
@@ -156,6 +178,7 @@ class ParsedMetricName(T.NamedTuple):
     attribute_aggregation: AttributeAggregation | None  # the 'a' or 'tot' prefix, if any
     name: str  # the per-attribute name, without the prefix
     base: str  # without the prefix and the suffixes, e.g. 'mF1'
+    class_set: ClassSet  # selected by the suffix '_lp' or '_all', else 'labeled'
     min_support: int | None  # the threshold of a '_suppN' suffix
     class_condition: ClassCondition | None  # the condition of a '_{<condition>}' suffix
 
@@ -177,15 +200,6 @@ class ParsedMetricName(T.NamedTuple):
         (`DISTRIBUTION_METRICS`), so that hard predictions lack it."""
         return not DISTRIBUTION_METRICS.isdisjoint(self.required_base_metrics)
 
-    @property
-    def min_class_support(self) -> int | None:
-        """The minimum number of ground-truth examples of the classes that the metric selects:
-        `min_support`, but at least 1 if it is computed from a per-class metric of predicted
-        distributions, which is NaN for a class without examples. None for no minimum."""
-        if not PROBABILISTIC_METRICS.isdisjoint(self.required_base_metrics):
-            return self.min_support or 1
-        return self.min_support
-
 
 def _parse_class_condition(name: str, condition: str) -> ClassCondition:
     if not (match := _CLASS_CONDITION_PATTERN.fullmatch(condition)):
@@ -204,15 +218,25 @@ def _find_attribute_aggregation(head: str) -> AttributeAggregation | None:
     return next((p for p in T.get_args(AttributeAggregation) if head.startswith(p)), None)
 
 
+def _split_class_set_suffix(head: str) -> tuple[str, ClassSet]:
+    """Split a name without its support threshold and class condition into the rest and the
+    class set of its suffix (`CLASS_SET_SUFFIXES`)."""
+    for class_set, suffix in CLASS_SET_SUFFIXES.items():
+        if suffix and head.endswith(suffix):
+            return head.removesuffix(suffix), class_set
+    return head, "labeled"
+
+
 def parse_metric_name(name: str) -> ParsedMetricName:
-    """Parse an `[a|tot]<base>[_suppN][_{<condition>}]` metric name (see the module
+    """Parse an `[a|tot]<base>[_lp|_all][_suppN][_{<condition>}]` metric name (see the module
     docstring).
 
     Raises:
         ValueError: For an unknown base name, two aggregations over attributes, a total over
             attributes of a metric that is not in `ATTRIBUTE_TOTAL_METRICS`, a support threshold
-            or class condition on a metric that is not in `CLASS_SELECTION_METRICS`, a support
-            threshold that is not a positive integer, or an invalid class condition.
+            or class condition on a metric that is not in `CLASS_SELECTION_METRICS`, a class set
+            suffix on a metric that is not in `CLASS_SET_METRICS`, a support threshold that is
+            not a positive integer, or an invalid class condition.
     """
     head, condition = name, None
     if name.endswith("}"):
@@ -224,6 +248,7 @@ def parse_metric_name(name: str) -> ParsedMetricName:
         raise ValueError(f"Metric {name!r} has a support threshold {threshold!r} that is not a"
                          f" positive integer.")
     min_support = int(threshold) if separator else None
+    base, class_set = _split_class_set_suffix(base)
     # No known base name starts with an attribute aggregation (see the module docstring).
     attribute_aggregation = _find_attribute_aggregation(base)
     base = base.removeprefix(attribute_aggregation or "")
@@ -244,9 +269,13 @@ def parse_metric_name(name: str) -> ParsedMetricName:
     if (separator or condition is not None) and base not in CLASS_SELECTION_METRICS:
         raise ValueError(f"Metric {name!r} restricts the classes of {base!r}, which is neither an"
                          f" aggregation over classes nor a class count.")
+    if class_set != "labeled" and base not in CLASS_SET_METRICS:
+        raise ValueError(f"Metric {name!r} selects the class set {class_set!r}"
+                         f" ({CLASS_SET_SUFFIXES[class_set]}), but {base!r} has none. Class sets"
+                         f" apply to {', '.join(sorted(CLASS_SET_METRICS))}.")
     return ParsedMetricName(
         attribute_aggregation=attribute_aggregation,
-        name=name.removeprefix(attribute_aggregation or ""), base=base,
+        name=name.removeprefix(attribute_aggregation or ""), base=base, class_set=class_set,
         min_support=min_support,
         class_condition=None if condition is None else _parse_class_condition(name, condition))
 
@@ -272,6 +301,26 @@ def get_attribute_average_name(name: str) -> str:
     """Return the name of the attribute average of a per-attribute metric, e.g. 'amF1' for
     'mF1' (see `get_attribute_aggregate_name`)."""
     return get_attribute_aggregate_name(name, "a")
+
+
+def get_class_set_metric_name(name: str, class_set: ClassSet) -> str:
+    """Return the name of a metric over another class set (`ClassSet`), e.g. 'amF1_lp' for
+    ('amF1', 'labeled_or_predicted') and 'nc_supp5_{R>0}' for ('nc_all_supp5_{R>0}', 'labeled').
+    A metric that is not in `CLASS_SET_METRICS`, e.g. 'A' or 'mNLL', keeps its name.
+
+    Raises:
+        ValueError: For an invalid name (`parse_metric_name`) or an unknown class set.
+    """
+    if class_set not in CLASS_SET_SUFFIXES:
+        raise ValueError(f"Unknown class set {class_set!r}. Class sets:"
+                         f" {list(CLASS_SET_SUFFIXES)}.")
+    parsed = parse_metric_name(name)
+    if parsed.base not in CLASS_SET_METRICS:
+        return name
+    head = f"{parsed.attribute_aggregation or ''}{parsed.base}"
+    # The support threshold and the class condition, as written in the name.
+    restrictions = name[len(head) + len(CLASS_SET_SUFFIXES[parsed.class_set]):]
+    return f"{head}{CLASS_SET_SUFFIXES[class_set]}{restrictions}"
 
 
 def is_count_metric(name: str) -> bool:
@@ -371,7 +420,7 @@ _BASE_METRIC_DESCRIPTIONS = {
            " labeled examples in each bin.",
     MANUAL_REVIEW_PROPORTION_METRIC: (
         "Manual review proportion ({name}): the fraction of labeled examples that have to be"
-        " reviewed, least confident first, for mF1 to reach"
+        " reviewed, least confident first, for the mean of F1 over {classes} to reach"
         f" {MANUAL_REVIEW_TARGET_MF1} (0 if already reached)."),
 }
 #: Per-class metric -> words for it in a class condition.
@@ -382,28 +431,26 @@ _COMPARISON_SYMBOLS: dict[ComparisonOperator, str] = {
     "<": "<", "<=": "≤", "=": "=", ">=": "≥", ">": ">"}
 
 
-def describe_metric(name: str,
-                    ignore_missing_classes: bool = IRAP_IGNORE_MISSING_CLASSES) -> str:
+#: Class set -> words for its classes in descriptions (`describe_metric`).
+_CLASS_SET_WORDS: dict[ClassSet, str] = {
+    "labeled": "labeled classes",
+    "labeled_or_predicted": "classes that are labeled or predicted",
+    "all": "all classes"}
+
+
+def describe_metric(name: str) -> str:
     """Describe a metric in words, e.g. 'Macro F1 (mF1): the mean of F1 over …', for a tooltip. An
     attribute aggregate gets a sentence about the aggregation (`describe_attribute_aggregate`),
     then a line break and the description of its per-attribute metric.
-
-    Args:
-        ignore_missing_classes: The setting of `metrics.compute_classification_metrics` that the
-            metric was computed with.
 
     Raises:
         ValueError: For an invalid name (`parse_metric_name`).
     """
     parsed = parse_metric_name(name)
-    if (min_support := parsed.min_class_support) == 1:
-        classes = "labeled classes"
-    elif min_support is not None:
+    if (min_support := parsed.min_support) is not None and min_support > 1:
         classes = f"classes with at least {min_support} labeled examples"
-    elif ignore_missing_classes:
-        classes = "classes that are labeled or predicted"
     else:
-        classes = "all classes"
+        classes = _CLASS_SET_WORDS[parsed.class_set]
     if (condition := parsed.class_condition) is not None:
         classes += (f", where {_CLASS_CONDITION_WORDS[condition.per_class_metric]}"
                     f" {_COMPARISON_SYMBOLS[condition.operator]} {condition.threshold:g}")

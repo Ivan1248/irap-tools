@@ -236,12 +236,12 @@ def test_methods_with_several_models(metadata_dir, metadata, tmp_path, capsys):
 def test_evaluate_computes_the_given_metric_names(metadata_dir, metadata, tmp_path, capsys):
     paths = _write_method_model_files(metadata, tmp_path, {"a": 2})
     out = tmp_path / "results"
-    names = ["amF1", "amF1_supp1", "totnc_{R>0}", "aminR", "aECE"]
+    names = ["amF1", "amF1_lp", "totnc_{R>0}", "aminR", "aECE"]
     assert main(["evaluate", str(metadata_dir), *paths, "--out", str(out), "--bootstrap", "20",
                  "--metric-names", *names, "--table-metrics", "nc_{R>0}", "minR"]) == 0
     long_table = pd.read_csv(out / "summary_long.csv")
     reference = long_table[long_table["evaluation_set"] == "reference"]
-    assert set(reference["metric"]) == {"mF1", "mF1_supp1", "nc_{R>0}", "minR", "ECE"}
+    assert set(reference["metric"]) == {"mF1", "mF1_lp", "nc_{R>0}", "minR", "ECE"}
     for _, rows in reference.groupby("model"):
         counts = rows[rows["metric"] == "nc_{R>0}"].set_index("attribute")["value"]
         assert counts["total"] == counts.drop("total").sum()

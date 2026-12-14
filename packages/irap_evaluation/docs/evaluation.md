@@ -1,6 +1,6 @@
 # Evaluation definitions
 
-This document defines what `irap_evaluation` computes when it scores a prediction file ([format](prediction_format.md)), and ends with how to [interpret the results](#interpreting-results). The definitions match the training-time evaluation of `vidlu_irap_gaim` (`get_irap_metrics`): on its model-compatible set, a model gets the scores reported during training, up to float32 rounding (`tests/test_vidlu_parity.py`).
+This document defines what `irap_evaluation` computes when it scores a prediction file ([format](prediction_format.md)), and ends with how to [interpret the results](#interpreting-results). The definitions match the training-time evaluation of `vidlu_irap_gaim` (`get_irap_metrics`), except for the classes of the means over classes ([class sets](#class-sets)).
 
 Scoring a file on an evaluation set (`evaluate_predictions`) has these steps:
 
@@ -120,12 +120,12 @@ The metrics of an attribute are computed from $C$, with, for each class $k$:
 | `P`, `R` | $P_k = \mathrm{TP}_k / \hat a_k$, $\;R_k = \mathrm{TP}_k / a_k$ (0 if the denominator is 0) |
 | `F1` | $F_k = 2 P_k R_k / (P_k + R_k)$ (0 if $P_k + R_k = 0$) |
 | `IoU` | $\mathrm{TP}_k / (a_k + \hat a_k - \mathrm{TP}_k)$ (0 if the denominator is 0) |
-| `mP`, `mR`, `mF1`, `mIoU` | the mean over the classes $\mathcal{K} = \{k : a_k > 0 \text{ or } \hat a_k > 0\}$ |
-| `minP`, …, `maxIoU` | the minimum or maximum over $\mathcal{K}$ |
-| `sumP`, …, `sumIoU` | the sum over $\mathcal{K}$ |
+| `mP`, `mR`, `mF1`, `mIoU` | the mean over the labeled classes $\mathcal{K}_L = \{k : a_k > 0\}$, or another [class set](#class-sets) |
+| `minP`, …, `maxIoU` | the minimum or maximum over $\mathcal{K}_L$ |
+| `sumP`, …, `sumIoU` | the sum over $\mathcal{K}_L$ |
 | `A` | $\sum_k \mathrm{TP}_k / n$ |
 | `n` | $n$ |
-| `nc` | the number of classes, $\lvert\mathcal{K}\rvert$ |
+| `nc` | the number of classes, $\lvert\mathcal{K}_L\rvert$ |
 | `MCC` | $\dfrac{n \sum_k \mathrm{TP}_k - \sum_k \hat a_k a_k}{\sqrt{(n^2 - \sum_k \hat a_k^2)(n^2 - \sum_k a_k^2)}}$ (NaN if all labels or all predictions are one class) |
 | `kappa` | $\dfrac{n \sum_k \mathrm{TP}_k - \sum_k \hat a_k a_k}{n^2 - \sum_k \hat a_k a_k}$ |
 | `NLL`, `Brier` | $\sum_k s_k / n$ |
@@ -136,37 +136,55 @@ The metrics of an attribute are computed from $C$, with, for each class $k$:
 | `ECE` | the expected calibration error $\sum_b \lvert c_b - z_b \rvert / n$ over the 15 bins of $Z$ (Guo et al., 2017) |
 | `MRP90` | the manual review proportion for `mF1` $\ge 0.9$, see [Manual review proportion](#manual-review-proportion) |
 
-A class in $\mathcal{K}$ that is labeled but never predicted, or predicted but never labeled, has $F_k = 0$. Other undefined values (0/0) are NaN. `NLL` is infinite if a valid attribute prediction gives its label probability 0. The metrics of predicted distributions (`NLL` to `MRP90` in the table) are not defined for `hard` files, and requesting them is an error.
+A labeled class that is never predicted has $F_k = 0$, and so does a class that is predicted but never labeled in the class sets that include it. Other undefined values (0/0) are NaN. `NLL` is infinite if a valid attribute prediction gives its label probability 0. The metrics of predicted distributions (`NLL` to `MRP90` in the table) are not defined for `hard` files, and requesting them is an error.
+
+### Class sets
+
+The means, minima, maxima and sums over classes of `P`, `R`, `F1` and `IoU`, the class count `nc`, and the manual review proportion, whose `mF1` is a mean over classes, are over one of three class sets (`ClassSet`), which a suffix of the name selects:
+
+| Suffix | Class set | Classes |
+|---|---|---|
+| none | `labeled` | $\mathcal{K}_L = \{k : a_k > 0\}$, the labeled classes, e.g. `mF1`, `amF1`, `MRP90` |
+| `_lp` | `labeled_or_predicted` | $\mathcal{K} = \{k : a_k > 0 \text{ or } \hat a_k > 0\}$, e.g. `mF1_lp`, `amF1_lp`, `MRP90_lp` |
+| `_all` | `all` | all classes of the attribute, e.g. `mF1_all` |
+
+The iRAP protocol uses $\mathcal{K}_L$. All models on an evaluation set are then averaged over the same classes, and a prediction of a class that is absent from the set lowers the score only through the recall of the true class. Over $\mathcal{K}_L$, `mR` is the balanced accuracy: the accuracy on the set reweighted so that each labeled class has the same total weight.
+
+$\mathcal{K}$ is the default of scikit-learn's macro-averages (`average='macro'` without `labels`), which the code of Kačan et al. and the training-time evaluation of `vidlu_irap_gaim` use. With it, a single prediction of a class that is absent from the set adds a class with $F_k = 0$, which lowers `mF1` of an attribute with two labeled classes by a third, and different models are averaged over different classes. On its model-compatible set, a model gets the `_lp` scores that the training-time evaluation of `vidlu_irap_gaim` reports, up to float32 rounding (`tests/test_vidlu_parity.py`). vidlu names them without the suffix, like the iRAP protocol, e.g. its `amF1` is our `amF1_lp`. They are comparable with the results of Kačan et al. Over $\mathcal{K}$, `mR` is the balanced accuracy multiplied by $\lvert\mathcal{K}_L\rvert / \lvert\mathcal{K}\rvert$.
+
+The aggregations of `cNLL` and `cBrier`, which are NaN for a class without labeled segments, are always over $\mathcal{K}_L$ and have no class set suffix. A support threshold `_suppN` (see [class selection](#class-selection)) selects labeled classes only, so it gives the same values in every class set, e.g. `mF1_lp_supp5` equals `mF1_supp5`. `get_class_set_metric_name(name, class_set)` gives the name of a metric over another class set, e.g. `amF1_lp` for `amF1`, and keeps the names of metrics without a class set.
 
 ### Manual review proportion
 
-`MRP90` is the smallest proportion of the labeled segments of an attribute that have to be reviewed, least confident first, for `mF1` to reach 0.9 (`MANUAL_REVIEW_TARGET_MF1`), and 0 if already reached. The review is simulated: each reviewed prediction is replaced by its label. Lower is better.
+`MRP90` is the smallest proportion of the labeled segments of an attribute that have to be reviewed, least confident first, for `mF1` to reach 0.9 (`MANUAL_REVIEW_TARGET_MF1`), and 0 if already reached. Its `mF1` is over the class set of its name, e.g. $\mathcal{K}$ for `MRP90_lp`. The review is simulated: each reviewed prediction is replaced by its label. Lower is better.
 
 - The target is `mF1`, not accuracy, because accuracy can reach a target while the rare classes are still wrong.
-- `mF1` after a review never decreases, and is 1 when all segments are reviewed. A class that is only predicted, never labeled, leaves $\mathcal{K}$ when its last wrong prediction is corrected.
+- `mF1` after a review never decreases: a correction raises $F_k$ of the true class and does not lower it for the class that was predicted. It is 1 when all segments are reviewed, except over all classes (`_all`) if some class is not labeled. Over $\mathcal{K}$, a class that is only predicted, never labeled, leaves the class set when its last wrong prediction is corrected.
 - An invalid attribute prediction counts as class 0 with the confidence $1/K$ of the uniform distribution, so it is reviewed early.
 - `compute_review_curve` computes `mF1` and the accuracy after the review of the first $b$ bins of the confidence histogram, for $b = 0, \ldots, 50$, and `compute_manual_review_proportion` finds where the curve reaches the target, linear in the reviewed proportion between two points. The result differs from the manual review proportion of a review in the exact order of the confidences by at most the proportion of the segments in one bin, about 0.02 unless many confidences are equal. If all confidences are equal, it is the manual review proportion of a review in random order, $(0.9 - \mathrm{mF1}) / (1 - \mathrm{mF1})$. The curve's reviewed proportions are `review_proportions` of `ReviewCurve` and of the JSON report's `review_curve`.
 - The simulation assumes that each reviewed segment is coded as its label. It shows how well the confidences find the segments that lower `mF1`, not how a person would code them.
 - The metric is related to selective classification, where predictions with a low confidence are deferred to a person, and to its risk–coverage curves: `MRP90` is about 1 − coverage at the target. Unlike the selective risk, which is computed on the kept predictions only, `mF1` here is computed over all segments, with the reviewed ones corrected.
 
-**Class selection.** Two suffixes, in this order, restrict the classes of a mean, minimum, maximum or sum over classes and of `nc`. Over an empty selection, a sum is 0, and a mean, minimum or maximum is NaN:
+### Class selection
 
-- The support threshold `_suppN`, $N \ge 1$, keeps the classes with $a_k \ge N$, e.g. `mF1_supp10`.
+Two suffixes, in this order, restrict the classes of a mean, minimum, maximum or sum over classes and of `nc`. Over an empty selection, a sum is 0, and a mean, minimum or maximum is NaN:
+
+- The support threshold `_suppN`, $N \ge 1$, keeps the classes with $a_k \ge N$, e.g. `mF1_supp10`. `_supp1` keeps $\mathcal{K}_L$, so `mF1_supp1` equals `mF1`.
 - The class condition `_{<metric><op><number>}` keeps the classes that meet one condition on a per-class metric: `supp`, `P`, `R`, `F1`, `IoU`, `cNLL` or `cBrier`, with `<`, `<=`, `=`, `>=` or `>`. For example, `nc_{R>0}` is the number of classes that are predicted correctly at least once, and `mF1_{supp<10}` the mean F1 over the classes with fewer than 10 labeled segments. `_{supp>=10}` is the same as `_supp10`. `=` compares exactly, which suits 0 and 1, the values of the undefined `P`, `R`, `F1` and `IoU`.
 
-A class is selected if it is in the classes of the metric without suffixes ($\mathcal{K}$, or the classes with $a_k > 0$ if the metric or its condition is of predicted distributions) and meets both restrictions. A class that is predicted but never labeled has $R_k = 0$, so `minR` is 0 and `nc_{R=0}` counts it if there is one. `minR_supp1` and `nc_supp1_{R=0}` only cover the labeled classes. Shells and URLs treat `>`, `<` and `{}` specially, so names with a condition have to be quoted there.
+A class is selected if it is in the [class set](#class-sets) of the metric and meets both restrictions. A condition on `cNLL` or `cBrier` is false for a class without labeled segments, where they are NaN. A class that is predicted but never labeled has $R_k = 0$, so `minR_lp` is 0 and `nc_lp_{R=0}` counts it if there is one, while `minR` and `nc_{R=0}` only cover the labeled classes. A class set suffix comes before the condition, e.g. `nc_lp_{R=0}`. Shells and URLs treat `>`, `<` and `{}` specially, so names with a condition have to be quoted there.
 
 **Attribute average.** The prefix `a` averages a metric over the scored attributes where it is not NaN, e.g. `amF1`. Infinite values are included. Each attribute counts equally, so `aNLL` is the mean of the per-attribute NLLs. Per-class metrics are not averaged.
 
-**Attribute total.** The prefix `tot` sums a count over the scored attributes: `n` and `nc` with any class selection, e.g. `totnc_{R>0}`, the number of (attribute, class) pairs that are predicted correctly at least once, or `totnc_supp1_{R=0}`, the number of labeled classes that are never predicted correctly. Totals of other metrics, e.g. `totmF1`, are an error, since a sum of rates over attributes has no meaning. Like the counts, the totals of a model are integers. Averages and totals are the attribute aggregates (`MetricValues.aggregates`).
+**Attribute total.** The prefix `tot` sums a count over the scored attributes: `n` and `nc` with any class selection, e.g. `totnc_{R>0}`, the number of (attribute, class) pairs that are predicted correctly at least once, or `totnc_{R=0}`, the number of labeled classes that are never predicted correctly. Totals of other metrics, e.g. `totmF1`, are an error, since a sum of rates over attributes has no meaning. Like the counts, the totals of a model are integers. Averages and totals are the attribute aggregates (`MetricValues.aggregates`).
 
-**Two levels of prefixes.** A name has at most one prefix over attributes (`a` or `tot`) and at most one aggregation over classes (`m`, `min`, `max` or `sum`, or the class count `nc`), in this order, e.g. `aminR`, `asumR` and `totnc_{R>0}`. `atotnc` and `totamF1` are errors.
+**Two levels of prefixes.** A name has at most one prefix over attributes (`a` or `tot`) and at most one aggregation over classes (`m`, `min`, `max` or `sum`, or the class count `nc`), in this order, e.g. `aminR`, `asumR` and `totnc_{R>0}`. `atotnc` and `totamF1` are errors. The full form of a name is `[a|tot]<base>[_lp|_all][_suppN][_{<condition>}]`.
 
 `describe_metric(name)` describes any such name in words, e.g. for a tooltip.
 
 **Aggregates over a subset of the attributes.** Since an average or a total is computed from the per-attribute values, `select_metric_attributes(result.metrics, subset)` computes it for a subset from those values, without the predictions. It needs the per-attribute value of each aggregate, e.g. `mP` for `amP`. `evaluate_predictions` computes them by default, and `add_per_attribute_metric_names` adds them to other lists of metric names. Intervals of such aggregates cannot be computed from the per-attribute intervals, since the attributes of a road sequence are correlated. `select_result_attributes(result, subset)` restricts a result to the subset with its statistics, and `compute_bootstrap_intervals` and `compare_methods` then work on it as on any result.
 
-The iRAP protocol (`get_irap_metric_names`) reports the following. Its main metric is `amF1`.
+The iRAP protocol (`get_irap_metric_names`) reports the following, with means over the labeled classes $\mathcal{K}_L$. Its main metric is `amF1`. The names are those of `vidlu_irap_gaim`, whose means over classes are those of the `_lp` metrics ([class sets](#class-sets)).
 
 - **Attribute averages**: `amF1`, `amP`, `amR`, `aMCC`, `aA`, `amF1_supp5` and `amF1_supp10`. `probs` files also get `aNLL` and `aBrier`.
 - **Per attribute**: `mF1`, `A`, `n`, `MCC`, `mF1_suppN` and `nc_suppN`. `probs` files also get `NLL` and `Brier`.
@@ -193,13 +211,24 @@ The intervals cover two sources of variation (`--bootstrap B`, `--seed`, default
 `compute_bootstrap_intervals(models)` computes the intervals as follows:
 
 1. Each of the $B$ resamples draws the $G$ blocks of the set $G$ times with replacement. This gives multiplicities $w \sim \mathrm{Multinomial}(G; 1/G, \ldots, 1/G)$. The draws depend only on the seed, $B$ and $G$, so all models on an evaluation set share the resamples.
-2. All metrics of each model, including the means over classes and the attribute aggregates, are recomputed from $\sum_g w_g C^{(g)}$, $\sum_g w_g s^{(g)}$, $\sum_g w_g H^{(g)}$ and $\sum_g w_g Z^{(g)}$, giving $m^*_i$ (`resample_model_metrics`). The confidence bins are those of the whole set in every resample. A block with weight 0 adds nothing, also if its NLL sum is infinite. Aggregates over a subset of the attributes can be computed from the resampled per-attribute values (`select_metric_attributes`), as from the values themselves.
+2. All metrics of each model, including the means over classes and the attribute aggregates, are recomputed from $\sum_g w_g C^{(g)}$, $\sum_g w_g s^{(g)}$, $\sum_g w_g H^{(g)}$ and $\sum_g w_g Z^{(g)}$, giving $m^*_i$ (`resample_model_metrics`). The confidence bins are those of the whole set in every resample. The classes of the means, minima, maxima and sums over classes, of the class counts and of the manual review proportion are selected in each resample by the definition of the name ([class sets](#class-sets)), as for an evaluation set (`compute_grouped_metrics`): $\mathcal{K}_L$ is the classes labeled in the resample, so a class that the resample does not draw is left out, and `_lp` keeps it if it is predicted in the resample, with $F_k = 0$. A perfect classifier thus has `mF1` = 1 in every resample. A block with weight 0 adds nothing, also if its NLL sum is infinite. Aggregates over a subset of the attributes can be computed from the resampled per-attribute values (`select_metric_attributes`), as from the values themselves.
 3. The resampled value of the method is
    $$v^* = \bar m^* + \frac{\mathrm{sd}(m^*_1, \ldots, m^*_M)}{\sqrt M}\, t^*, \qquad t^* \sim t_{M-1},$$
    with the sample standard deviation and one Student-t draw per resample, shared by the metrics of the method (`combine_model_resamples`). This is the posterior of the mean of normally distributed model values under the prior $p(\mu, \sigma) \propto 1/\sigma$. The t draws depend on the seed and the method name, so they are independent of the resamples and of the draws of other methods. With one model, $v^* = m^*_1$, and the interval covers only the roads. If $\bar m^*$ is infinite, $v^*$ is $\bar m^*$.
 4. The interval at confidence $c$ (default 0.95, `compute_percentile_interval`) runs from the $(1-c)/2$ to the $(1+c)/2$ quantile of the $v^*$, with linear interpolation, as `numpy.quantile`. NaN values are left out, e.g. an MCC that is undefined in a resample, or the difference of two infinite values in a comparison. The interval then holds only for the resamples where the value is defined. Their number is reported (`BootstrapInterval.num_undefined`, `ci_num_undefined` in `summary_long.csv`, `num_undefined` in the JSON documents, the `undefined` column of `irap-eval compare`), and `irap-eval` prints the intervals that leave out some, but not all, resamples. Infinite values are kept, e.g. the NLL of a resample in which a label has probability 0. A bound interpolated between an infinite value and a finite or equal value is that infinite value.
 
 Intervals are computed for every metric of a result. Per-class metrics have no intervals. The same seed gives the same draws for a method on the same set.
+
+**Selecting the classes in each resample.** A resample leaves out every block with probability $(1 - 1/G)^G \approx 0.37$, so a class that occurs in a single block is missing from about a third of the resamples. Many rare classes occur in few blocks, and they tend to have low $F_k$. The means over $\mathcal{K}_L$ in the resamples thus average over fewer and easier classes than the whole set, and their intervals mostly lie above the value: e.g. `amF1` 0.506 with the interval [0.497, 0.548] on the validation set of iRAP-Vietnam. Keeping the classes of the whole set in the resamples, with $F_k = 0$ for an undrawn class, instead shifts the resamples down, also for a perfect classifier. Simulations on the Vietnam predictions (2026-12-13, 400 samples of 80 or 40 blocks from the 165 blocks of the validation and test sets, with the classes of each sample) compared these choices against the value over the sample's classes on all 165 blocks:
+
+| classes in a resample | interval | coverage of `amF1` | width | coverage of a difference | width |
+|---|---|---|---|---|---|
+| labeled in the resample ($\mathcal{K}_L$, as implemented) | percentile | 0.92–0.93 | 0.052 | 0.92–0.94 | 0.021 |
+| those of the sample that are labeled or predicted in the resample (as for `_lp`) | percentile | 0.97–0.98 | 0.046 | 0.96–0.97 | 0.027 |
+| those of the sample, $F_k = 0$ if undrawn | percentile | 0.65–0.76 | 0.031 | 0.92–0.95 | 0.020 |
+| those of the sample, $F_k = 0$ if undrawn | basic | 0.86–0.88 | 0.031 | 0.84–0.89 | 0.020 |
+
+The widths are at 80 blocks for a nominal 0.95. Over $\mathcal{K}_L$, both methods of a difference have the same classes in each resample, so the change of the classes largely cancels, and differences have narrow intervals with close to nominal coverage. Base conclusions on differences ([comparing methods](#comparing-methods)). A count of labeled classes, e.g. `totnc` or `totnc_{R>0}`, can only lose classes in a resample, so its value is at or above the upper bound of its interval, which describes resamples rather than a population value.
 
 ## Comparing methods
 
@@ -220,7 +249,7 @@ All models of both methods must have the same segments, road sequences and posit
 - **Scores on a split that a model used** (`split_use`) are not of held-out data: those on a training split are not comparable with held-out scores, and those on an early stopping split are optimistic.
 - **Invalid attribute predictions.** With `first_class`, every model is scored on the same segments, but an invalid attribute prediction counts as class 0, which is often, but not always, the most common class. With `exclude`, the scores measure skill when the response is usable, and must be read together with the number of invalid attribute predictions (`num_invalid` in the JSON documents).
 
-Simulations on the Vietnam labels with synthetic predictors (2026-10-01, about 200 repetitions each) support the design of the intervals. They resampled whole road sequences, before the sequence blocks:
+Simulations on the Vietnam labels with synthetic predictors (2026-10-01, about 200 repetitions each) support the design of the intervals. They resampled whole road sequences, before the sequence blocks, and means over classes over $\mathcal{K}$, before $\mathcal{K}_L$:
 
 - **Model variation is not negligible.** With 3–5 models per method, intervals of $\Delta$ amF1 over road sequences alone contained the true difference in only 18–55 % of the repetitions. With the t term, they did so in 97–100 %, so the intervals are conservative. A bootstrap over the models, instead of the t term, reached only 80–89 %, since 3–5 values say little about their spread.
 - **Single models.** Intervals of the difference of two single models covered the true difference in 85–96 %.

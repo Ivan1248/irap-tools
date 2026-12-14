@@ -3,7 +3,7 @@
 Evaluation of saved iRAP model predictions, as a library with a thin command-line tool, `irap-eval`:
 
 - a [prediction file format](docs/prediction_format.md) for class distributions or hard predictions, with classes identified by iRAP code,
-- the [iRAP metrics](docs/evaluation.md), equal to those of the training-time evaluation in `vidlu_irap_gaim`,
+- the [iRAP metrics](docs/evaluation.md), whose macro-averages are over the labeled classes, and their `_lp` variants over the labeled or predicted classes, which equal those of the training-time evaluation in `vidlu_irap_gaim`,
 - the [manual review proportion](docs/evaluation.md#manual-review-proportion): the proportion of an attribute's labeled segments that have to be reviewed, least confident first, for its macro F1 to reach 0.9,
 - bootstrap confidence intervals and method comparisons that resample stretches of roads of at most 1 km and include the spread of a method's models (e.g. training seeds),
 - ensembling, CSV and markdown tables, and export as iRAP coding tables.
@@ -48,7 +48,7 @@ irap-eval evaluate $DATA resnet.val.predictions.parquet vit.val.predictions.parq
 # Score other metrics than the default ones, e.g. the total over attributes of the number of
 # classes with a recall above 0 (see docs/evaluation.md#metrics).
 irap-eval evaluate $DATA resnet.val.predictions.parquet --out results/ \
-    --metric-names amF1 amR amP amF1_supp1 'totnc_{R>0}' aminR aECE aNLL --table-metrics 'nc_{R>0}'
+    --metric-names amF1 amR amP amF1_lp 'totnc_{R>0}' aminR aECE aNLL --table-metrics 'nc_{R>0}'
 
 # Compare two methods on the full set (the default), or with --set reference on the reference
 # set, e.g. if a model requires context frames and so lacks the first segments of each road. Each

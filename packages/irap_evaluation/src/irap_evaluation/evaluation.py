@@ -371,7 +371,7 @@ def compute_class_metrics(result: EvaluationResult,
 
 def compute_review_curves(result: EvaluationResult) -> dict[str, ReviewCurve]:
     """Compute the review curve of each attribute of `result` (`metrics.compute_review_curve`)
-    from its statistics.
+    from its statistics, with mF1 over the labeled classes.
 
     Raises:
         ValueError: For hard predictions.

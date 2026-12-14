@@ -1,8 +1,9 @@
 """Classification metrics of the iRAP evaluation protocol, computed from sufficient statistics.
 
-The definitions match `vidlu_irap_gaim.metrics.get_irap_metrics` (`vidlu.metrics` with
-`ignore_missing_classes=True`), up to float32 rounding, since vidlu computes some metrics in
-float32 and this module computes all of them in float64.
+With means over the classes that are labeled or predicted (the class set `_lp`, see
+`metric_names.ClassSet`), the definitions match `vidlu_irap_gaim.metrics.get_irap_metrics`
+(`vidlu.metrics` with `ignore_missing_classes=True`), up to float32 rounding, since vidlu
+computes some metrics in float32 and this module computes all of them in float64.
 
 Statistics and metrics can carry leading batch dimensions, e.g. one entry per road sequence or
 per bootstrap resample, so that many evaluations are computed in one vectorized call.
@@ -22,13 +23,13 @@ from .metric_names import (
     CLASS_AGGREGATE_METRICS,
     CLASS_COUNT_METRICS,
     CLASS_SELECTION_METRICS,
-    IRAP_IGNORE_MISSING_CLASSES,
     MANUAL_REVIEW_PROPORTION_METRIC,
     MANUAL_REVIEW_TARGET_MF1,
     NUM_CALIBRATION_BINS,
     PER_CLASS_METRICS,
     PROBABILISTIC_METRICS,
     ClassAggregation,
+    ClassSet,
     ComparisonOperator,
     ParsedMetricName,
     parse_metric_name,
@@ -349,13 +350,17 @@ def _compute_attribute_aggregates(
     return {name: compute_aggregate(name) for name in aggregate_names}
 
 
-def _select_considered_classes(num_actual: np.ndarray, num_predicted: np.ndarray,
-                               ignore_missing_classes: bool) -> np.ndarray:
-    """Select the classes that aggregations over classes and class counts select from, before
-    their restrictions: (..., K) bool. With `ignore_missing_classes`, a class that is neither in
-    the ground truth nor predicted is left out."""
-    return (num_actual + num_predicted > 0) if ignore_missing_classes \
-        else np.ones_like(num_actual, dtype=bool)
+def _select_class_set(num_actual: np.ndarray, num_predicted: np.ndarray,
+                      class_set: ClassSet) -> np.ndarray:
+    """Select the classes of a class set (`metric_names.ClassSet`), which aggregations over
+    classes and class counts select from, before their restrictions: (..., K) bool."""
+    if class_set == "labeled":
+        return num_actual > 0
+    if class_set == "labeled_or_predicted":
+        return num_actual + num_predicted > 0
+    if class_set == "all":
+        return np.ones_like(num_actual, dtype=bool)
+    raise ValueError(f"Unknown class set {class_set!r}.")
 
 
 def _compute_confusion_matrix_metrics(confusion_matrix: np.ndarray) -> dict[str, np.ndarray]:
@@ -404,20 +409,20 @@ _COMPARISONS: dict[ComparisonOperator, T.Callable[[np.ndarray, float], np.ndarra
     "<": np.less, "<=": np.less_equal, "=": np.equal, ">=": np.greater_equal, ">": np.greater}
 
 
-def _select_classes(parsed: ParsedMetricName, considered_classes: np.ndarray,
+def _select_classes(parsed: ParsedMetricName, class_set_classes: np.ndarray,
                     base_metrics: T.Mapping[str, np.ndarray]) -> np.ndarray:
     """Select the classes of an aggregation over classes or a class count
     (`metric_names.CLASS_SELECTION_METRICS`): (..., K) bool.
 
     Args:
-        considered_classes: (..., K) bool classes without restrictions
-            (`_select_considered_classes`).
+        class_set_classes: (..., K) bool classes of the class set of `parsed`, without
+            restrictions (`_select_class_set`).
         base_metrics: Base metric name -> values, including the support `supp` and the per-class
             metric of the class condition.
     """
-    classes = considered_classes
-    if parsed.min_class_support is not None:
-        classes = classes & (base_metrics["supp"] >= parsed.min_class_support)
+    classes = class_set_classes
+    if parsed.min_support is not None:
+        classes = classes & (base_metrics["supp"] >= parsed.min_support)
     if (condition := parsed.class_condition) is not None:
         classes = classes & _COMPARISONS[condition.operator](
             base_metrics[condition.per_class_metric], condition.threshold)
@@ -433,8 +438,8 @@ class ReviewCurve:
     Attributes:
         review_proportions: (..., H + 1) float64 fraction of the labeled examples that are reviewed,
             from 0 to 1.
-        macro_f1: (..., H + 1) float64 mF1 after the review, which does not decrease along the
-            curve.
+        macro_f1: (..., H + 1) float64 mF1 over the class set of the curve after the review,
+            which does not decrease along the curve.
         accuracy: (..., H + 1) float64 accuracy after the review.
     """
 
@@ -450,10 +455,8 @@ def _count_below_bin_boundaries(counts: np.ndarray) -> np.ndarray:
     return num_below
 
 
-def compute_review_curve(
-    statistics: ClassificationStatistics,
-    ignore_missing_classes: bool = IRAP_IGNORE_MISSING_CLASSES,
-) -> ReviewCurve:
+def compute_review_curve(statistics: ClassificationStatistics,
+                         class_set: ClassSet = "labeled") -> ReviewCurve:
     """Simulate a review that corrects the predictions in the order of their confidence, the
     least confident first: a reviewed example is predicted as its class.
 
@@ -465,7 +468,7 @@ def compute_review_curve(
 
     Args:
         statistics: Statistics of predicted distributions, with batch dimensions `...`.
-        ignore_missing_classes: See `compute_classification_metrics`.
+        class_set: The classes of mF1 (`metric_names.ClassSet`).
 
     Returns:
         Arrays with the batch dimensions of `statistics`. Without labeled examples, they are NaN.
@@ -491,7 +494,7 @@ def compute_review_curve(
     num_predicted = true_positives + false_positives
     # F1 = 2 TP / (2 TP + FN + FP), 0 for a class without true positives.
     f1 = np.nan_to_num(_divide(2 * true_positives, num_actual + num_predicted))
-    is_averaged = _select_considered_classes(num_actual, num_predicted, ignore_missing_classes)
+    is_averaged = _select_class_set(num_actual, num_predicted, class_set)
     num_examples = num_actual.sum(-2)
     return ReviewCurve(
         review_proportions=_divide(_count_below_bin_boundaries(num_per_bin.sum(-2)), num_examples),
@@ -525,19 +528,16 @@ def compute_manual_review_proportion(curve: ReviewCurve, target_macro_f1: float)
     return np.where(is_reached.any(-1), proportion, np.nan)
 
 
-def compute_classification_metrics(
-    statistics: ClassificationStatistics,
-    metric_names: T.Sequence[str],
-    ignore_missing_classes: bool = IRAP_IGNORE_MISSING_CLASSES,
-) -> dict[str, np.ndarray]:
+def compute_classification_metrics(statistics: ClassificationStatistics,
+                                   metric_names: T.Sequence[str]) -> dict[str, np.ndarray]:
     """Compute per-attribute metrics (names without an `a` or `tot` prefix) from the statistics.
+
+    The class set of a mean over classes is that of its name (`metric_names.ClassSet`), selected
+    on `statistics`, so that each batch element, e.g. a bootstrap resample, has its own classes.
 
     Args:
         statistics: Statistics with batch dimensions `...`.
         metric_names: The names to compute.
-        ignore_missing_classes: Whether means over classes leave out the classes that are
-            neither in the ground truth nor predicted (the iRAP protocol), rather than counting
-            them as 0.
 
     Returns:
         Name -> an array of shape `...`, or `(..., K)` for a per-class metric.
@@ -558,16 +558,16 @@ def compute_classification_metrics(
     base_metrics = _compute_confusion_matrix_metrics(statistics.confusion_matrix)
     if bases & PROBABILISTIC_METRICS:
         base_metrics.update(_compute_probabilistic_metrics(statistics))
-    if MANUAL_REVIEW_PROPORTION_METRIC in bases:
-        base_metrics[MANUAL_REVIEW_PROPORTION_METRIC] = compute_manual_review_proportion(
-            compute_review_curve(statistics, ignore_missing_classes), MANUAL_REVIEW_TARGET_MF1)
-    considered_classes = _select_considered_classes(
-        base_metrics["supp"], statistics.confusion_matrix.sum(-2), ignore_missing_classes)
+    num_predicted = statistics.confusion_matrix.sum(-2)
 
     def select(p: ParsedMetricName) -> np.ndarray:
+        if p.base == MANUAL_REVIEW_PROPORTION_METRIC:
+            return compute_manual_review_proportion(
+                compute_review_curve(statistics, p.class_set), MANUAL_REVIEW_TARGET_MF1)
         if p.base not in CLASS_SELECTION_METRICS:
             return base_metrics[p.base]
-        classes = _select_classes(p, considered_classes, base_metrics)
+        classes = _select_classes(
+            p, _select_class_set(base_metrics["supp"], num_predicted, p.class_set), base_metrics)
         if p.base in CLASS_COUNT_METRICS:
             return classes.sum(-1)
         aggregation, per_class = CLASS_AGGREGATE_METRICS[p.base]
@@ -581,8 +581,6 @@ def compute_multi_attribute_metrics(
     metric_names: T.Sequence[str],
 ) -> MetricValues[np.ndarray]:
     """Compute metrics of several attributes, including aggregates over attributes.
-
-    Means over classes are those of the iRAP protocol (`IRAP_IGNORE_MISSING_CLASSES`).
 
     Args:
         attribute_to_statistics: Statistics of each attribute, all with the same batch
@@ -623,6 +621,10 @@ def compute_grouped_metrics(
     group_weights: np.ndarray | None = None,
 ) -> MetricValues[np.ndarray]:
     """Compute metrics from per-group statistics.
+
+    Each weighting, e.g. a bootstrap resample, selects the classes of aggregations over classes
+    and of class counts on its own weighted statistics (`compute_classification_metrics`), e.g.
+    the labeled classes of the resample.
 
     Args:
         statistics: Attribute -> statistics with a leading (G,) group axis.

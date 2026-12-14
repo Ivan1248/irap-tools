@@ -14,6 +14,7 @@ from irap_evaluation.metrics import (
     ConfidenceKind,
     compute_classification_metrics,
     compute_classification_statistics,
+    compute_grouped_metrics,
     compute_manual_review_proportion,
     compute_multi_attribute_metrics,
     compute_review_curve,
@@ -38,8 +39,8 @@ def test_confusion_matrix_metrics_by_hand():
     assert metrics["MCC"] == pytest.approx((7 * 10 - (5 * 4 + 5 * 6))
                                            / np.sqrt((100 - 50) * (100 - 52)))
     all_classes = compute_classification_metrics(ClassificationStatistics(confusion_matrix),
-                                                 ["mP"], ignore_missing_classes=False)
-    assert all_classes["mP"] == pytest.approx(1.4 / 3)
+                                                 ["mP_all"])
+    assert all_classes["mP_all"] == pytest.approx(1.4 / 3)
 
 
 def test_support_restricted_metrics():
@@ -65,14 +66,14 @@ def _compute_statistics_with_unlabeled_class():
 
 
 def test_minimum_and_maximum_over_classes():
-    # The recall of class 2 counts as 0 unless the support threshold leaves it out.
+    # The recall 0 of class 2, which is only predicted, counts only in the class set `_lp`.
     metrics = compute_classification_metrics(
         ClassificationStatistics(_CONFUSION_MATRIX_WITH_UNLABELED_CLASSES),
-        ["R", "minR", "maxR", "minR_supp1", "minR_supp5", "maxR_supp5", "minR_supp7"])
+        ["R", "minR", "maxR", "minR_lp", "minR_supp1", "minR_supp5", "maxR_supp5", "minR_supp7"])
     np.testing.assert_allclose(metrics["R"], [3 / 4, 3 / 6, 0, 0])
-    assert metrics["minR"] == 0
+    assert metrics["minR"] == metrics["minR_supp1"] == pytest.approx(3 / 6)
     assert metrics["maxR"] == pytest.approx(3 / 4)
-    assert metrics["minR_supp1"] == pytest.approx(3 / 6)
+    assert metrics["minR_lp"] == 0
     assert metrics["minR_supp5"] == metrics["maxR_supp5"] == pytest.approx(3 / 6)
     assert np.isnan(metrics["minR_supp7"])
 
@@ -82,12 +83,26 @@ def test_class_conditions():
     names = ["nc", "nc_{R>0}", "nc_{R=0}", "nc_supp1_{R=0}", "nc_{supp<5}", "mR_{supp<5}",
              "minR_supp1_{P>0.5}", "minR_{supp>=5}"]
     metrics = compute_classification_metrics(ClassificationStatistics(confusion_matrix), names)
-    assert [metrics[n] for n in names[:5]] == [3, 2, 1, 0, 2]  # Class 3 is never counted.
+    # Classes 2 and 3 are not labeled.
+    assert [metrics[n] for n in names[:5]] == [2, 2, 0, 0, 1]
     assert metrics["minR_{supp>=5}"] == pytest.approx(3 / 6)  # As minR_supp5.
-    assert metrics["mR_{supp<5}"] == pytest.approx((3 / 4 + 0) / 2)
+    assert metrics["mR_{supp<5}"] == pytest.approx(3 / 4)
     assert metrics["minR_supp1_{P>0.5}"] == pytest.approx(3 / 6)
-    assert compute_classification_metrics(ClassificationStatistics(confusion_matrix), ["nc"],
-                                          ignore_missing_classes=False)["nc"] == 4
+
+
+def test_class_sets():
+    # Class 2 is only predicted, and class 3 neither labeled nor predicted.
+    names = ["nc", "nc_lp", "nc_all", "nc_lp_{R=0}", "nc_all_{R=0}", "mR", "mR_lp",
+             "mR_lp_{supp<5}", "mR_all", "mR_supp5", "mR_lp_supp5", "mR_all_supp5"]
+    metrics = compute_classification_metrics(
+        ClassificationStatistics(_CONFUSION_MATRIX_WITH_UNLABELED_CLASSES), names)
+    assert [metrics[n] for n in names[:5]] == [2, 3, 4, 1, 2]
+    # A support threshold selects labeled classes in every class set.
+    assert metrics["mR_supp5"] == metrics["mR_lp_supp5"] == metrics["mR_all_supp5"] == 3 / 6
+    assert metrics["mR"] == pytest.approx((3 / 4 + 3 / 6) / 2)
+    assert metrics["mR_lp"] == pytest.approx((3 / 4 + 3 / 6) / 3)
+    assert metrics["mR_lp_{supp<5}"] == pytest.approx((3 / 4 + 0) / 2)
+    assert metrics["mR_all"] == pytest.approx((3 / 4 + 3 / 6) / 4)
 
 
 def test_class_conditions_on_distribution_metrics_select_labeled_classes():
@@ -140,6 +155,22 @@ def test_weighted_sums_leave_out_infinite_sums_of_undrawn_groups():
     weighted = sum_statistics(grouped, np.array([[1, 0, 2], [0, 3, 0]]))
     np.testing.assert_allclose(weighted.nll_sums[0], [np.log(2) - 2 * np.log(0.25), 0])
     np.testing.assert_equal(weighted.nll_sums[1], [0, np.inf])
+
+
+def test_weighted_groups_select_their_own_classes():
+    # Class 1 is labeled only in group 1, which the weighting leaves out, and predicted in group 2.
+    grouped = compute_classification_statistics(
+        np.array([0, 0, 1, 2, 0]), np.array([0, 0, 1, 2, 1]), 3,
+        group_indices=np.array([0, 0, 1, 2, 2]), num_groups=3)
+    names = ["mF1", "mF1_lp", "nc", "nc_lp"]
+    resampled = compute_grouped_metrics({"a": grouped}, names, np.array([[1, 0, 1]]))
+    metrics = {name: resampled.per_attribute[name]["a"] for name in names}
+    # F1 of class 0 is 2 * 2 / (3 + 2), of class 1 0 and of class 2 1. Class 1 is not labeled in
+    # the resample, but predicted.
+    np.testing.assert_allclose(metrics["mF1"], [(4 / 5 + 1) / 2])
+    np.testing.assert_allclose(metrics["mF1_lp"], [(4 / 5 + 0 + 1) / 3])
+    np.testing.assert_array_equal(metrics["nc"], [2])
+    np.testing.assert_array_equal(metrics["nc_lp"], [3])
 
 
 def test_probabilistic_metrics():
@@ -236,19 +267,27 @@ def test_manual_review_proportion_of_equal_confidences_is_that_of_a_review_in_ra
         (0.9 - macro_f1) / (1 - macro_f1))
 
 
-def test_review_curve_ends_at_1_with_a_class_that_is_only_predicted():
+def test_review_curves_of_the_class_sets_with_classes_that_are_only_predicted():
     statistics = _compute_statistics_of_confidences(
         targets=[0, 0, 0, 0], predicted_indices=[0, 1, 0, 2], confidences=[0.9, 0.5, 0.8, 0.6],
         num_classes=3)
-    curve = compute_review_curve(statistics)
     # Class 0 has F1 2 * 2 / (2 * 2 + 2), and the predicted classes 1 and 2 have F1 0.
-    assert curve.macro_f1[0] == pytest.approx((4 / 6) / 3)
-    assert curve.macro_f1[-1] == 1
-    assert (np.diff(curve.macro_f1) >= 0).all()
-    # All classes count without `ignore_missing_classes`, so mF1 does not reach 0.9.
-    all_classes = compute_review_curve(statistics, ignore_missing_classes=False)
+    labeled = compute_review_curve(statistics)
+    labeled_or_predicted = compute_review_curve(statistics, "labeled_or_predicted")
+    assert labeled.macro_f1[0] == pytest.approx(4 / 6)
+    assert labeled_or_predicted.macro_f1[0] == pytest.approx((4 / 6) / 3)
+    for curve in (labeled, labeled_or_predicted):
+        assert curve.macro_f1[-1] == 1
+        assert (np.diff(curve.macro_f1) >= 0).all()
+    # Classes 1 and 2 count with F1 0 after the review, so mF1 does not reach 0.9.
+    all_classes = compute_review_curve(statistics, "all")
     assert all_classes.macro_f1[-1] == pytest.approx(1 / 3)
     assert np.isnan(compute_manual_review_proportion(all_classes, 0.9))
+    names = [MANUAL_REVIEW_PROPORTION_METRIC, f"{MANUAL_REVIEW_PROPORTION_METRIC}_lp"]
+    metrics = compute_classification_metrics(statistics, names)
+    assert [metrics[n] for n in names] == pytest.approx(
+        [compute_manual_review_proportion(c, 0.9) for c in (labeled, labeled_or_predicted)])
+    assert metrics[names[0]] < metrics[names[1]]
 
 
 def test_manual_review_proportion_without_review_and_without_examples():
