@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- `make_irap_data(train_subset_unit=..., train_subset_seed=..., train_subset_fraction=...)` trains on a nested random subset of segments or roads.
+- `select_segment_subset`, `select_split_subset`, `SubsetUnit`, `SUBSET_UNITS` and the parameter `segment_id_subset` of `select_split_segments` and `IRAPDataset`.
+- `TRAINING_SPLIT`, the name of the training split.
+
 ## 0.11.0 (2026-12-14)
 
 ### Added

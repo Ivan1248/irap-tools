@@ -23,6 +23,8 @@ from .metadata import (
     DATASET_PRESETS,
     IGNORE_LABEL_INDEX,
     MAX_GAP_WITHIN_SEQUENCE_PIECE_M,
+    SUBSET_UNITS,
+    TRAINING_SPLIT,
     VIETNAM_DATASET_NAMES,
     VIETNAM_PRESET,
     ClassVocabulary,
@@ -31,6 +33,7 @@ from .metadata import (
     RoadSequenceGeometry,
     SegmentLocation,
     SplitSelection,
+    SubsetUnit,
     compute_class_occurrence_counts,
     compute_label_matrix,
     compute_num_segments_per_class,
@@ -57,7 +60,9 @@ from .metadata import (
     resolve_irap_paths,
     select_preset_split_segments,
     select_reference_split_segments,
+    select_segment_subset,
     select_split_segments,
+    select_split_subset,
 )
 
 # Name -> submodule, for the names that need torch.

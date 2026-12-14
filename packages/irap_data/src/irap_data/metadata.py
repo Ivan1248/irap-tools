@@ -925,6 +925,8 @@ def load_ncontext_segment_ids(
     return filtered_segment_ids
 
 
+#: The split whose labels models are trained on.
+TRAINING_SPLIT = "train"
 _UNLABELED_SPLIT_PREFIX = "unlabeled_"
 
 
@@ -1009,15 +1011,125 @@ def compute_split_labels(
                                  allow_missing_attributes)
 
 
-def _compute_split_labels(metadata: IRAPMetadata, vocabulary: ClassVocabulary, split: str,
-                          allow_missing_attributes: bool) -> dict[str, list[int]]:
+def _get_split_segment_ids(metadata: IRAPMetadata, split: str) -> T.Sequence[str]:
+    """Return the segments of `split` in `splits.json`.
+
+    Raises:
+        ValueError: If `split` is not in `splits.json`.
+    """
     if split not in metadata.splits:
         raise ValueError(f"Invalid split {split!r}. Available in splits.json:"
                          f" {', '.join(sorted(metadata.splits))}.")
+    return metadata.splits[split]
+
+
+def _compute_split_labels(metadata: IRAPMetadata, vocabulary: ClassVocabulary, split: str,
+                          allow_missing_attributes: bool) -> dict[str, list[int]]:
     return compute_segment_labels(
         vocabulary, metadata.segment_id_to_road_data,
-        [sid for sid in metadata.splits[split] if sid in metadata.segment_ids_with_image],
+        [sid for sid in _get_split_segment_ids(metadata, split)
+         if sid in metadata.segment_ids_with_image],
         allow_missing_attributes or is_unlabeled_split(split))
+
+
+#: The units of a random subset of the segments of a split (`select_segment_subset`):
+#: - 'segment': single segments, so that a subset spans all roads, and its size is separate from
+#:   the diversity of the roads.
+#: - 'road': whole road sequences.
+SubsetUnit = T.Literal["segment", "road"]
+SUBSET_UNITS: tuple[str, ...] = T.get_args(SubsetUnit)
+
+
+def _group_into_subset_units(segment_ids: T.Sequence[str], segment_road_ids: T.Sequence[str],
+                             unit: SubsetUnit) -> list[tuple[str, ...]]:
+    """Return the units of `select_segment_subset`, sorted, so that their order does not depend on
+    the order of the segments."""
+    if unit == "segment":
+        return [(sid,) for sid in sorted(segment_ids)]
+    road_to_segment_ids: dict[str, list[str]] = {}
+    for sid, road_id in zip(segment_ids, segment_road_ids, strict=True):
+        road_to_segment_ids.setdefault(road_id, []).append(sid)
+    return [tuple(sorted(road_to_segment_ids[r])) for r in sorted(road_to_segment_ids)]
+
+
+def _take_shortest_prefix(ordered_units: T.Iterable[T.Sequence[str]],
+                          num_segments: int) -> frozenset[str]:
+    """Return the segments of the shortest prefix of `ordered_units` with at least `num_segments`
+    segments."""
+    selected: list[str] = []
+    for unit_segment_ids in ordered_units:
+        if len(selected) >= num_segments:
+            break
+        selected.extend(unit_segment_ids)
+    return frozenset(selected)
+
+
+def select_segment_subset(segment_ids: T.Sequence[str], segment_road_ids: T.Sequence[str],
+                          unit: SubsetUnit, num_segments: int, seed: int) -> frozenset[str]:
+    """Select a random subset of segments in units of single segments or of whole roads.
+
+    The units are permuted by `seed`, and the shortest prefix of the permutation with at least
+    `num_segments` segments is selected: the first `num_segments` segments, or the first roads
+    until they hold `num_segments` segments, which they exceed by less than the segments of the
+    last selected road. Since the subsets of one seed and unit are prefixes of one order, they are
+    nested: a larger `num_segments` selects a superset. The permutation does not depend on the
+    order of the segments.
+
+    Args:
+        segment_ids: The segments to select from, e.g. of `select_split_subset`.
+        segment_road_ids: The road of each segment.
+        unit: See `SubsetUnit`.
+        num_segments: The number of segments to reach, from 1 to `len(segment_ids)`.
+        seed: The seed of the permutation of the units.
+
+    Raises:
+        ValueError: For an unknown unit, segments of other numbers than roads, duplicate
+            segments, or a `num_segments` outside [1, `len(segment_ids)`].
+    """
+    if unit not in SUBSET_UNITS:
+        raise ValueError(f"The unit of a subset must be one of {SUBSET_UNITS}, got {unit!r}.")
+    if len(segment_ids) != len(segment_road_ids):
+        raise ValueError(f"{len(segment_ids)} segments, but {len(segment_road_ids)} roads.")
+    if len(set(segment_ids)) != len(segment_ids):
+        raise ValueError("The segments of a subset selection have duplicates.")
+    if not 1 <= num_segments <= len(segment_ids):
+        raise ValueError(f"The number of segments of a subset must be from 1 to"
+                         f" {len(segment_ids)}, got {num_segments}.")
+    units = _group_into_subset_units(segment_ids, segment_road_ids, unit)
+    order = np.random.default_rng(seed).permutation(len(units))
+    return _take_shortest_prefix((units[i] for i in order), num_segments)
+
+
+def select_split_subset(metadata: IRAPMetadata, split: str, unit: SubsetUnit, seed: int,
+                        fraction: float) -> frozenset[str]:
+    """Select a random subset of the labeled segments of a split with `select_segment_subset`,
+    e.g. a training split restricted to a fraction of its data.
+
+    The labeled segments are those of the split with road data, an image and a road sequence
+    (`IRAPMetadata.sequence_index`), whose road is that of their context windows. So the subset
+    depends neither on the attributes nor on the context window of a dataset.
+
+    Args:
+        fraction: The fraction of the labeled segments to reach, in (0, 1].
+
+    Returns:
+        The IDs of the selected segments, e.g. for `select_split_segments`.
+
+    Raises:
+        ValueError: If `split` is not in `splits.json`, `fraction` is not in (0, 1], or see
+            `select_segment_subset`.
+    """
+    split_segment_ids = _get_split_segment_ids(metadata, split)
+    if not 0 < fraction <= 1:
+        raise ValueError(f"The fraction of a subset must be in (0, 1], got {fraction}.")
+    segment_ids = [sid for sid in split_segment_ids
+                   if sid in metadata.segment_id_to_road_data
+                   and sid in metadata.segment_ids_with_image and sid in metadata.sequence_index]
+    # The tolerance keeps e.g. 0.3 * 10 = 3.0000000000000004 from requiring a 4th segment.
+    num_segments = max(int(np.ceil(fraction * len(segment_ids) - 1e-9)), 1)
+    return select_segment_subset(segment_ids,
+                                 [metadata.sequence_index[sid][0] for sid in segment_ids],
+                                 unit, num_segments, seed)
 
 
 def select_split_segments(
@@ -1028,6 +1140,7 @@ def select_split_segments(
     allow_missing_attributes: bool,
     attributes: T.Sequence[str] | None = None,
     ncontext_segment_id_subset: T.Container[str] | None = None,
+    segment_id_subset: T.Container[str] | None = None,
 ) -> SplitSelection:
     """Select the segments of `split` that have an image, labels and a complete context window.
 
@@ -1038,7 +1151,9 @@ def select_split_segments(
        (`compute_segment_context_ids`).
     3. The segments at the positions of `context_window.in_split_range` are in the split group
        (`get_split_group`).
-    4. The segment is in `ncontext_segment_id_subset`, if given.
+    4. The segment is in `ncontext_segment_id_subset` and in `segment_id_subset`, if given, e.g.
+       a subset of `select_split_subset`. Unlike the labeled segments, the context frames are not
+       restricted, so the context windows of the kept segments are those of the whole split.
 
     Raises:
         ValueError: If `split` is not in `splits.json`.
@@ -1063,9 +1178,10 @@ def select_split_segments(
             if all(i in split_group_segment_ids for i in get_segment_ids_around(
                 metadata.road_id_to_segment_id_sequence, metadata.sequence_index, sid,
                 context_window.in_split_range))}
-    if ncontext_segment_id_subset is not None:
-        segment_id_to_context_ids = {sid: ids for sid, ids in segment_id_to_context_ids.items()
-                                     if sid in ncontext_segment_id_subset}
+    for subset in (ncontext_segment_id_subset, segment_id_subset):
+        if subset is not None:
+            segment_id_to_context_ids = {sid: ids for sid, ids in segment_id_to_context_ids.items()
+                                         if sid in subset}
     segment_ids = tuple(segment_id_to_context_ids)
     return SplitSelection(
         vocabulary=vocabulary,
