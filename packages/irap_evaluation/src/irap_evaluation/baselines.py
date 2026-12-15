@@ -27,8 +27,7 @@ from irap_data.metadata import (
 from .evaluation_sets import get_full_set
 from .predictions import ModelInfo, PredictionHeader, Predictions
 
-#: The method names of the baselines, which `prediction_io.copy_predictions_with_method` can
-#: change.
+#: The method names of the baselines, which `irap-eval set-method` can change.
 PRIOR_METHOD_NAME = "Prior"
 PRIOR_RANDOM_METHOD_NAME = "PriorRandom"
 #: The context offsets of the baselines: they need no images, so they predict every segment of

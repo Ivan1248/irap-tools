@@ -6,6 +6,8 @@ Requires the unreleased irap_data, for `irap_data.TRAINING_SPLIT`.
 
 ### Breaking changes
 - `ModelInfo` refuses a blank method name.
+- `copy_predictions_with_fields(source, target, {"dataset": new}, expected={"dataset": old})` replaces `copy_predictions_with_dataset`.
+- None early stopping splits or in-split offsets raise `PredictionFormatError` instead of `TypeError`.
 - `compute_class_metrics(result)` also computes `J` and `cAUROC` by default.
 - `MANUAL_REVIEW_METRICS` holds `GENERIC_MANUAL_REVIEW_PROPORTION` (`MRP<NN>`), with which `ParsedMetricName.generic_base` is compared.
 
@@ -14,7 +16,8 @@ Requires the unreleased irap_data, for `irap_data.TRAINING_SPLIT`.
 - `irap-eval evaluate --write-review-curves` writes the review curves as `review_curves_<dataset>_<split>_<set>.csv`.
 - `J` and the exact `cAUROC` per class, with aggregations such as `amJ` and `amAUROC`, AUROC also of `hard` files and without bootstrap intervals.
 - `irap-eval baselines` writes the prior and prior-random baselines from the training class frequencies (module `baselines`).
-- `irap-eval set-method` copies prediction files with another method name (`copy_predictions_with_method`).
+- `irap-eval set-method` copies prediction files with another method name.
+- `replace_header_fields`, `get_header_field` and `copy_predictions_with_fields` replace or get fields of a header or its model by name.
 
 ## 0.9.0 (2026-12-14)
 

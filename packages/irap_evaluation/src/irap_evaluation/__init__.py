@@ -134,9 +134,8 @@ from .metrics import (
     sum_statistics,
 )
 from .prediction_io import (
-    copy_predictions_with_dataset,
+    copy_predictions_with_fields,
     copy_predictions_with_header,
-    copy_predictions_with_method,
     make_model_file_name,
     make_prediction_file_name,
     read_prediction_header,
@@ -160,6 +159,8 @@ from .predictions import (
     format_examples,
     format_model_label,
     get_common_dataset_and_split,
+    get_header_field,
+    replace_header_fields,
     select_segments,
     to_class_indices,
     to_irap_codes,

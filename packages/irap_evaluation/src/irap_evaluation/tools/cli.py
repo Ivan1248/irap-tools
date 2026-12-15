@@ -58,8 +58,7 @@ from ..metric_names import (
 )
 from ..metrics import MetricValues, map_metric_values
 from ..prediction_io import (
-    copy_predictions_with_dataset,
-    copy_predictions_with_method,
+    copy_predictions_with_fields,
     make_prediction_file_name,
     read_prediction_header,
     read_predictions,
@@ -417,8 +416,8 @@ def _copy_prediction_files(sources: T.Sequence[Path], targets: T.Sequence[Path],
 def run_set_dataset(args: argparse.Namespace) -> None:
     _copy_prediction_files(
         args.files, [args.output_dir / path.name for path in args.files],
-        lambda source, target: copy_predictions_with_dataset(source, target, args.to,
-                                                             expected_dataset=args.from_),
+        lambda source, target: copy_predictions_with_fields(
+            source, target, {"dataset": args.to}, expected={"dataset": args.from_}),
         "name")
 
 
@@ -428,8 +427,10 @@ def run_set_method(args: argparse.Namespace) -> None:
         [args.output_dir / make_prediction_file_name(args.method_name, header.model.seed,
                                                      header.split)
          for header in map(read_prediction_header, args.files)],
-        lambda source, target: copy_predictions_with_method(
-            source, target, args.method_name, method_display_name=args.method_display_name),
+        lambda source, target: copy_predictions_with_fields(source, target, {
+            "method_name": args.method_name,
+            **({} if args.method_display_name is None
+               else {"method_display_name": args.method_display_name})}),
         "seed and split")
 
 

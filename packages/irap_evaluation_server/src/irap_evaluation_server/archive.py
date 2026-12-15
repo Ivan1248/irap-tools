@@ -233,7 +233,7 @@ def _rename_datasets(connection: sqlite3.Connection) -> T.Callable[[], None]:
     method display names and the headers of the stored files.
 
     Each file of a renamed model is copied with the new dataset
-    (`irap_evaluation.copy_predictions_with_dataset`) by `_replace_stored_files`, which moves the
+    (`irap_evaluation.copy_predictions_with_fields`) by `_replace_stored_files`, which moves the
     original files to `submissions.v4.<UTC time>.backup/` with `renamed_datasets.json`. The action
     log is kept as it is.
 
@@ -259,8 +259,8 @@ def _rename_datasets(connection: sqlite3.Connection) -> T.Callable[[], None]:
                            (new_name, old_name))
 
     def copy_file(path: Path, copy_path: Path, entry: T.Mapping[str, T.Any]) -> None:
-        ie.copy_predictions_with_dataset(path, copy_path, entry["new_dataset"],
-                                         expected_dataset=entry["old_dataset"])
+        ie.copy_predictions_with_fields(path, copy_path, {"dataset": entry["new_dataset"]},
+                                        expected={"dataset": entry["old_dataset"]})
 
     replacement = _replace_stored_files(
         connection, submission_to_entry, copy_file, backup_prefix="submissions.v4",
@@ -269,14 +269,6 @@ def _rename_datasets(connection: sqlite3.Connection) -> T.Callable[[], None]:
         _logger.warning("Renamed the datasets of %d stored files. The original files are in %s.",
                         len(submission_to_entry), replacement.backup_dir)
     return replacement.undo
-
-
-def _copy_with_model_fields(path: Path, copy_path: Path,
-                            model_fields: T.Mapping[str, T.Any]) -> None:
-    """Copy a prediction file with fields of the JSON object of its model replaced, e.g. the
-    training data (`_replace_stored_files`)."""
-    ie.copy_predictions_with_header(
-        path, copy_path, lambda header: {**header, "model": {**header["model"], **model_fields}})
 
 
 def _add_other_training_datasets(connection: sqlite3.Connection) -> None:
@@ -1612,7 +1604,7 @@ class ModelArchive:
         """Change the training data of a method on a dataset (see `irap_evaluation.ModelInfo`)
         in the headers of all files of its models and in the index, and log it on each model.
 
-        The files are rewritten (`irap_evaluation.copy_predictions_with_header`), which changes
+        The files are rewritten (`irap_evaluation.copy_predictions_with_fields`), which changes
         their hashes. Their scores stay valid, since the predictions do not change.
 
         Returns:
@@ -1643,7 +1635,8 @@ class ModelArchive:
                     raise ValueError("The training data is unchanged.")
                 old_data, new_data = map(get_training_data_json, (old_info, new_info))
                 replacement = _replace_stored_files(
-                    connection, {s.id: new_data for s in submissions}, _copy_with_model_fields,
+                    connection, {s.id: new_data for s in submissions},
+                    ie.copy_predictions_with_fields,
                     backup_prefix="submissions.training_data", manifest_name="training_data.json")
                 set_columns = ", ".join(f"{f} = ?" for f in ie.TRAINING_DATA_FIELDS)
                 connection.executemany(
