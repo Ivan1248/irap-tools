@@ -36,8 +36,6 @@ from ..components.page_frame import (
     create_key_values,
     create_page_frame,
 )
-from ..components.split_scores_panel import ShownSplitScores, create_split_scores_panel
-from ..components.view_queries import parse_dataset
 from ..components.routes import (
     ATTRIBUTE_PARAMETER,
     ATTRIBUTE_SORT_PARAMETER,
@@ -52,29 +50,20 @@ from ..components.score_tables import (
     make_method_scores_html,
     make_method_scores_note_html,
 )
+from ..components.split_scores_panel import ShownSplitScores, create_split_scores_panel
+from ..components.view_queries import parse_dataset
 from ..database import NotFoundError
 from ..datasets import DatasetContext, format_context_window
 from ..display_settings import DisplaySettingsStore
+from ..header_fields import HEADER_FIELDS
 from ..method_ranking import ShownMetrics
 from ..method_scores import MethodScores, ScoredModel, compute_method_scores
-from ..model_listing import MethodGroup, group_submissions_by_split, summarize_models_by_method
+from ..model_listing import (
+    MethodGroup,
+    group_submissions_by_split,
+    summarize_models_by_method,
+)
 from ..scoring_worker import ScoringWorker
-
-#: The input text of unknown training data (`irap_evaluation.ModelInfo`).
-_UNKNOWN_TEXT = "unknown"
-
-
-def _format_names_input(names: T.Sequence[str] | None) -> str:
-    """Format training data, e.g. the training splits, as the text of its input:
-    `_UNKNOWN_TEXT` for None, '' for none."""
-    return _UNKNOWN_TEXT if names is None else ", ".join(names)
-
-
-def _parse_names_input(text: str) -> tuple[str, ...] | None:
-    """Parse the text of an input of `_format_names_input`."""
-    if text.strip().lower() == _UNKNOWN_TEXT:
-        return None
-    return tuple(name.strip() for name in text.split(",") if name.strip())
 
 
 @dc.dataclass(frozen=True)
@@ -252,13 +241,12 @@ class _MethodPage:
             get_status_label: Returns the label that shows the result of the save.
         """
         info = self.snapshot.group.model_info
-        texts = {key: "" if info is None else _format_names_input(getattr(info, key))
-                 for key in ie.TRAINING_DATA_FIELDS}
+        fields = [HEADER_FIELDS[key] for key in ie.TRAINING_DATA_FIELDS]
+        texts = {f.name: "" if info is None else f.format(getattr(info, f.name))
+                 for f in fields}
 
         def set_training_data(actor: str) -> T.Any:
-            data = {key: _parse_names_input(texts[key]) for key in ie.TRAINING_DATA_FIELDS}
-            if data["early_stopping_splits"] is None:
-                raise ValueError("The early stopping splits cannot be unknown.")
+            data = {f.name: f.parse(texts[f.name]) for f in fields}
             ie.check_split_names(ie.ModelInfo(self.method_name, **data), self.context.split_names)
             return self.archive.set_method_training_data(self.dataset, self.method_name, **data,
                                                          actor=actor)
@@ -276,9 +264,9 @@ class _MethodPage:
         ui.label("Training data, for all models: comma-separated names, 'unknown' if unknown,"
                  " empty for none.").classes("muted")
         with ui.element("div").classes("form-row items-end"):
-            for key in ie.TRAINING_DATA_FIELDS:
-                create_native_input(ie.get_model_field_name(key).capitalize(), texts[key],
-                                    lambda text, key=key: texts.update({key: text}),
+            for field in fields:
+                create_native_input(field.label, texts[field.name],
+                                    lambda text, name=field.name: texts.update({name: text}),
                                     placeholder="none", size=30)
             create_native_button("Save training data", on_training_data_saved)
 

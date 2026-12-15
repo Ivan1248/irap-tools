@@ -34,6 +34,9 @@ ADMIN_PAGES = (("Accounts", ACCOUNTS_PAGE_PATH), ("Shown metrics", SHOWN_METRICS
 
 #: The repository of the server's source code, which the footer links to.
 REPOSITORY_URL = "https://github.com/Ivan1248/irap-tools"
+#: The specification of prediction files, which the upload form links to.
+PREDICTION_FORMAT_URL = (f"{REPOSITORY_URL}/blob/main/packages/irap_evaluation/docs/"
+                         f"prediction_format.md")
 #: The version of the installed package, which the footer shows. An editable install updates it
 #: only when it is installed again.
 _SERVER_VERSION = importlib.metadata.version("irap-evaluation-server")

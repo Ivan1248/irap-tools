@@ -7,6 +7,7 @@ from datetime import datetime
 import irap_evaluation as ie
 
 from ..archive import ActionLogEntry, Model, Submission
+from ..header_fields import CHANGE_FIELDS
 from .routes import get_method_page_path, get_model_page_path
 
 #: The display name of each evaluation set (`datasets.EVALUATION_SET_NAMES`).
@@ -14,8 +15,7 @@ EVALUATION_SET_LABELS = {ie.REFERENCE_SET_NAME: "Reference set", ie.FULL_SET_NAM
                          ie.MODEL_COMPATIBLE_SET_NAME: "Model-compatible set"}
 
 _ACTION_DETAIL_LABELS = {"file_name": "File", "archive_member": "File in the archive",
-                         "notes": "Notes", "original_seed": "Seed in the file",
-                         "uploaded_file_sha256": "SHA-256 of the uploaded file",
+                         "notes": "Notes", "uploaded_file_sha256": "SHA-256 of the uploaded file",
                          "replaced_submission_id": "Replaced file",
                          "members": "Members", "segment_combination": "Combined segments",
                          "attribute_combination": "Combined attributes",
@@ -23,6 +23,8 @@ _ACTION_DETAIL_LABELS = {"file_name": "File", "archive_member": "File in the arc
                          "old_description": "Old description", "description": "Description",
                          "old_display_name": "Old display name", "display_name": "Display name",
                          "split": "Split", "by": "Part of",
+                         **{f"original_{f.name}": f"{f.label} in the file"
+                            for f in CHANGE_FIELDS.values()},
                          **{f"old_{f}": f"Old {ie.get_model_field_name(f)}"
                             for f in ie.TRAINING_DATA_FIELDS},
                          **{f: ie.get_model_field_name(f).capitalize()
@@ -249,8 +251,8 @@ def _make_action_details_html(details: T.Mapping[str, T.Any]) -> str:
             return f"#{value}"
         if key == "by":
             return _ACTION_TEXTS[value]
-        if key.removeprefix("old_") in ie.TRAINING_DATA_FIELDS:
-            return html.escape(format_splits(value))
+        if field := CHANGE_FIELDS.get(key.removeprefix("old_").removeprefix("original_")):
+            return html.escape(field.describe(value))
         if isinstance(value, list):
             return "<br>".join(html.escape(str(v)) for v in value) or "–"
         return html.escape("–" if value in (None, "") else str(value))

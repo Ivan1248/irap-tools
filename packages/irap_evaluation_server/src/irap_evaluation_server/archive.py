@@ -48,6 +48,7 @@ import uuid
 import zipfile
 from datetime import datetime
 from pathlib import Path
+from types import MappingProxyType
 
 import irap_evaluation as ie
 
@@ -60,6 +61,7 @@ from .database import (
     get_utc_now,
     initialize_schema,
 )
+from .header_fields import CHANGE_FIELDS
 
 _logger = logging.getLogger(__name__)
 
@@ -522,6 +524,9 @@ class NewSubmission:
             uploaded file.
         notes: The notes of `DatasetContext.check_new_predictions`, which the action log
             records with the details (as 'notes').
+        header_changes: The header fields that the upload changed, with their old and new
+            values, e.g. for the confirmation dialog. Training data that the file leaves unknown
+            and that is adopted from the method is not among them (see `uploads.plan_upload`).
     """
 
     header: ie.PredictionHeader
@@ -531,17 +536,21 @@ class NewSubmission:
     file_path: Path
     details: T.Mapping[str, T.Any]
     notes: tuple[str, ...]
+    header_changes: T.Mapping[str, tuple[T.Any, T.Any]] = MappingProxyType({})
 
     @classmethod
     def from_predictions(cls, predictions: ie.Predictions, file_path: Path, *,
-                         details: T.Mapping[str, T.Any], notes: T.Sequence[str]) -> T.Self:
+                         details: T.Mapping[str, T.Any], notes: T.Sequence[str],
+                         header_changes: T.Mapping[str, tuple[T.Any, T.Any]]
+                         = MappingProxyType({})) -> T.Self:
         """Args:
             predictions: The contents of the file, e.g. from `irap_evaluation.read_predictions`.
+            header_changes: See `NewSubmission.header_changes`.
         """
         return cls(header=predictions.header, output_kind=predictions.output_kind,
                    num_segments=predictions.num_segments,
                    num_attributes=len(predictions.attributes), file_path=file_path,
-                   details=details, notes=tuple(notes))
+                   details=details, notes=tuple(notes), header_changes=header_changes)
 
     @property
     def split(self) -> str:
@@ -653,7 +662,8 @@ class ModelUpdate:
     @property
     def confirmations(self) -> list[str]:
         """The changes that the user confirms before the update is applied: replaced files, which
-        are deleted, and a description or a method display name that replaces another one."""
+        are deleted, a description or a method display name that replaces another one, and the
+        header fields that an upload changes (`NewSubmission.header_changes`)."""
         def describe(submission: Submission) -> str:
             return (f"prediction file #{submission.id} of {self.label}, uploaded"
                     f" {submission.uploaded_at:%Y-%m-%d %H:%M} UTC by {submission.submitter},"
@@ -676,7 +686,22 @@ class ModelUpdate:
             items.append(f"Changes the display name of the method {self.method_name!r} on"
                          f" {self.dataset} from {self.old_method_display_name!r} to"
                          f" {self.method_display_name!r}.")
+        items += _describe_header_changes(self.new_submissions)
         return items
+
+
+def _describe_header_changes(new_submissions: T.Sequence[NewSubmission]) -> list[str]:
+    """Describe the header fields that the new submissions changed, for the user to confirm, one
+    item per field. Its new value is the same in all files, since an upload edits all alike."""
+    files = "file" if len(new_submissions) == 1 else "files"
+    items = []
+    for field in CHANGE_FIELDS.values():
+        if changes := [s.header_changes[field.name] for s in new_submissions
+                       if field.name in s.header_changes]:
+            olds = " or ".join(dict.fromkeys(repr(field.describe(old)) for old, _ in changes))
+            items.append(f"Changes the {field.label.lower()} of the uploaded {files} from {olds}"
+                         f" to {field.describe(changes[0][1])!r}.")
+    return items
 
 
 def _get_method_display_name(headers: T.Iterable[ie.PredictionHeader]) -> str | None:

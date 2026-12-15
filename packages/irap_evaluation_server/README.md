@@ -263,9 +263,10 @@ The fields of the upload form:
 
 - **Seed** replaces the seed in the header, e.g. to add another model of a method, or gives a seed to a file without one. The action log records the original seed.
 - **Description**: a blank one keeps the model's description.
-- **Method display name** replaces the method's display name, without changing the files. A blank one takes the display name from the files, which must then agree, or keeps the method's if they have none. After a file is chosen, the placeholder shows the display name that a blank field gives.
+- **Method display name** replaces the method's display name, without changing the files. A blank one takes the display name from the files, which must then agree, or keeps the method's if they have none. After a file is chosen, the placeholder shows the display name that a blank field gives, also after the dataset or method name is edited in the header fields.
+- **Header fields** (collapsed at first) edit the other fields of the JSON header: `dataset`, `context_offsets`, `in_split_offsets`, `model.method_name`, `model.training_splits`, `model.early_stopping_splits`, `model.other_training_datasets` and `model.details`. The inputs are filled from the uploaded file, and unchanged fields keep its values. Lists are comma-separated, `unknown` if unknown, empty for none. An edited file is copied with the changed header, which keeps header fields that the server does not know, and the action log records the original values and the SHA-256 of the uploaded file. The edits apply to all files of a `.zip` archive. If the files differ in a field, its input is empty and keeps each file's value, and `none` empties it in all.
 
-A file of a split that the model already has replaces its file, which is deleted permanently with its scores. Before anything is stored, the user confirms the deletion of replaced files and the replacement of the description or the method display name. If the model changes in the meantime, e.g. by another user, the upload is refused and can be retried.
+A file of a split that the model already has replaces its file, which is deleted permanently with its scores. Before anything is stored, the user confirms the deletion of replaced files, the replacement of the description or the method display name, and the changes of the header fields (including the seed). If the model changes in the meantime, e.g. by another user, the upload is refused and can be retried.
 
 A `.zip` archive uploads the files of one model on several splits at once. Every member must be a `.parquet` prediction file (others are refused, not skipped) of a distinct split. All members must have the same model, output kind, context offsets, in-split offsets, and training data (`archive.MODEL_FILE_FIELDS`), but their header `details` may differ. Either all files are stored, each as its own submission, or none. An archive that replaces all files of a model may change these fields.
 
@@ -390,6 +391,7 @@ irap_evaluation_server/
 ├─ build_download.py        The irap-eval-server-build-download command
 ├─ display_settings.py      The main metric and the shown metrics, which admins choose
 ├─ uploads.py               The checks of uploaded files and .zip archives, and their planned updates
+├─ header_fields.py         The editable header fields of an upload: their inputs, edits and changes
 ├─ model_listing.py         The models of the Models and Method pages, grouped by method
 ├─ scoring.py               Scoring settings and the score cache
 ├─ method_scores.py         Means over the models of a method and their resampled values
