@@ -184,7 +184,8 @@ def metric_values_to_float32(values: ie.MetricValues[np.ndarray]) -> ie.MetricVa
 def _make_code_probe_predictions(
         evaluation_set: ie.EvaluationSet) -> tuple[ie.Predictions, ie.Predictions]:
     """Make random probabilistic and hard predictions of a method for the segments of
-    `evaluation_set` (`compute_scoring_code_fingerprint`)."""
+    `evaluation_set` (`compute_scoring_code_fingerprint`). Those of the last attribute are always
+    its first class, for which some metrics are special cases, e.g. MCC."""
     rng = np.random.default_rng(0)
     header = ie.PredictionHeader(
         dataset=evaluation_set.dataset, split=evaluation_set.split,
@@ -193,10 +194,12 @@ def _make_code_probe_predictions(
         context_offsets=evaluation_set.context_offsets,
         in_split_offsets=evaluation_set.in_split_offsets)
     attribute_to_irap_codes = evaluation_set.vocabulary.attribute_to_irap_codes
+    attribute_to_logits = {a: 3 * rng.normal(size=(evaluation_set.num_segments, len(codes)))
+                           for a, codes in attribute_to_irap_codes.items()}
+    *_, last_logits = attribute_to_logits.values()
+    last_logits[:, 0] = last_logits.max(1) + 1
     probabilistic = ie.Predictions.from_logits(
-        header, attribute_to_irap_codes, evaluation_set.segment_ids,
-        {a: 3 * rng.normal(size=(evaluation_set.num_segments, len(codes)))
-         for a, codes in attribute_to_irap_codes.items()})
+        header, attribute_to_irap_codes, evaluation_set.segment_ids, attribute_to_logits)
     hard = ie.Predictions.from_class_indices(header, attribute_to_irap_codes,
                                              evaluation_set.segment_ids,
                                              ie.to_class_indices(probabilistic))
@@ -215,7 +218,7 @@ def compute_scoring_code_fingerprint(settings: ScoringSettings) -> str:
     again.
     """
     rng = np.random.default_rng(0)
-    attributes = get_attrs_to_include()[:2]
+    attributes = get_attrs_to_include()[:3]
     num_sequences, sequence_length = 6, 4
     segment_ids = tuple(f"{i:03d}" for i in range(num_sequences * sequence_length))
     vocabulary = ClassVocabulary({a: {f"{a} {code}": code for code in (1, 2, 3)}

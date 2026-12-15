@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.12.0 (2026-12-16)
 
 ### Added
 - `make_irap_data(train_subset_unit=..., train_subset_seed=..., train_subset_fraction=...)` trains on a nested random subset of segments or roads.

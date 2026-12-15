@@ -44,6 +44,19 @@ def test_confusion_matrix_metrics_by_hand():
     assert all_classes["mP_all"] == pytest.approx(1.4 / 3)
 
 
+@pytest.mark.parametrize(("confusion_matrix", "mcc", "kappa"), [
+    ([[6, 0], [2, 0]], 0, 0),  # One predicted class.
+    ([[6, 2], [0, 0]], np.nan, 0),  # One labeled class.
+    ([[8, 0], [0, 0]], np.nan, np.nan),  # The same single labeled and predicted class.
+    ([[0, 8], [0, 0]], np.nan, 0),  # Different single labeled and predicted classes.
+    ([[0, 0], [0, 0]], np.nan, np.nan)])  # No labels.
+def test_mcc_and_kappa_with_one_labeled_or_predicted_class(confusion_matrix, mcc, kappa):
+    metrics = compute_classification_metrics(
+        ClassificationStatistics(np.array(confusion_matrix)), ["MCC", "kappa"])
+    np.testing.assert_equal({n: float(v) for n, v in metrics.items()},
+                            {"MCC": mcc, "kappa": kappa})
+
+
 def test_support_restricted_metrics():
     confusion_matrix = np.array([[6, 0, 0], [0, 4, 1], [0, 0, 1]])
     metrics = compute_classification_metrics(ClassificationStatistics(confusion_matrix),

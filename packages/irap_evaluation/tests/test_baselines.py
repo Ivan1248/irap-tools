@@ -79,8 +79,7 @@ def test_the_prior_predicts_the_majority_class(large_set_and_prior):
     for attr, f in FREQUENCIES.items():
         f = np.array(f)
         assert result.metrics.per_attribute["A"][attr] == pytest.approx(f.max())
-        # MCC is 0/0 for a constant prediction.
-        assert np.isnan(result.metrics.per_attribute["MCC"][attr])
+        assert result.metrics.per_attribute["MCC"][attr] == 0
         # The NLL of the frequencies of the split is their entropy.
         assert result.metrics.per_attribute["NLL"][attr] == pytest.approx(
             -(f * np.log(f)).sum(), rel=1e-5)

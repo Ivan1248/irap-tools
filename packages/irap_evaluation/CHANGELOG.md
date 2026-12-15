@@ -1,10 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.10.0 (2026-12-16)
 
-Requires the unreleased irap_data, for `irap_data.TRAINING_SPLIT`.
+Requires irap_data 0.12.0.
 
 ### Breaking changes
+- **`MCC` is 0 instead of NaN if all predictions are one class and the labels are not**, so `aMCC` no longer leaves out such attributes.
 - `ModelInfo` refuses a blank method name.
 - `copy_predictions_with_fields(source, target, {"dataset": new}, expected={"dataset": old})` replaces `copy_predictions_with_dataset`.
 - None early stopping splits or in-split offsets raise `PredictionFormatError` instead of `TypeError`.

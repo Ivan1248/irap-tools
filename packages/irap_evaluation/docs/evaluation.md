@@ -128,8 +128,8 @@ The metrics of an attribute are computed from $C$, with, for each class $k$:
 | `A` | $\sum_k \mathrm{TP}_k / n$ |
 | `n` | $n$ |
 | `nc` | the number of classes, $\lvert\mathcal{K}_L\rvert$ |
-| `MCC` | $\dfrac{n \sum_k \mathrm{TP}_k - \sum_k \hat a_k a_k}{\sqrt{(n^2 - \sum_k \hat a_k^2)(n^2 - \sum_k a_k^2)}}$ (NaN if all labels or all predictions are one class) |
-| `kappa` | $\dfrac{n \sum_k \mathrm{TP}_k - \sum_k \hat a_k a_k}{n^2 - \sum_k \hat a_k a_k}$ |
+| `MCC` | $\dfrac{n \sum_k \mathrm{TP}_k - \sum_k \hat a_k a_k}{\sqrt{(n^2 - \sum_k \hat a_k^2)(n^2 - \sum_k a_k^2)}}$ (NaN if all labels are one class, otherwise 0 if all predictions are one class) |
+| `kappa` | $\dfrac{n \sum_k \mathrm{TP}_k - \sum_k \hat a_k a_k}{n^2 - \sum_k \hat a_k a_k}$ (NaN if all labels and predictions are the same class) |
 | `NLL`, `Brier` | $\sum_k s_k / n$ |
 | `cNLL`, `cBrier` | $s_k / a_k$ per class (NaN if $a_k = 0$) |
 | `mNLL`, `mBrier` | the mean of `cNLL`, `cBrier` over the classes with $a_k > 0$ |
@@ -212,7 +212,7 @@ Results keep only the attribute averages and per-attribute metrics. `compute_cla
 
 `irap-eval baselines` (module `baselines`) writes the prediction files of two uninformed baselines of a split, from the class frequencies of the full set of the training split `train` (`compute_class_prior`). They need no images, so they predict every segment of the full set of the split, with the context offsets `[0]`. Their headers have the training splits `["train"]`, no early stopping splits and no other training datasets.
 
-- **Prior** (`make_prior_predictions`, method `Prior`, which `irap-eval set-method` renames): one `probs` file with the class frequencies $\pi$ as the distribution of every segment, with the seed 0, on which its predictions do not depend. Its predicted class is the majority class of the training split, so its metrics of the predicted classes are those of the majority baseline, e.g. MCC is undefined (NaN), and its AUROC is 0.5. Its NLL is the cross-entropy $-\sum_k p_k \ln \pi_k$ of the class frequencies $p$ of the scored split.
+- **Prior** (`make_prior_predictions`, method `Prior`, which `irap-eval set-method` renames): one `probs` file with the class frequencies $\pi$ as the distribution of every segment, with the seed 0, on which its predictions do not depend. Its predicted class is the majority class of the training split, so its metrics of the predicted classes are those of the majority baseline, e.g. MCC is 0 (NaN for an attribute with one labeled class), and its AUROC is 0.5. Its NLL is the cross-entropy $-\sum_k p_k \ln \pi_k$ of the class frequencies $p$ of the scored split.
 - **Prior-random** (`make_prior_random_predictions`, method `PriorRandom`): 100 `hard` files (`--num-prior-random-models`), seeds 0 to 99, with classes drawn independently from $\pi$. They are the models of one method, so its means over models are the means over draws, and its intervals include their spread ([methods](#methods)). If $\pi$ equals the frequencies of the scored split, the expected F1 of a class is its frequency, so the expected `mF1` of an attribute with $K$ labeled classes is about $1/K$, and the expected MCC and informedness are 0.
 
 An attribute without labels in the training split has no frequencies, so the baselines do not predict it, and the command lists it. Scoring it is then an error, or it counts as invalid with `--missing-attribute-policy invalid`. A class without training segments has frequency 0, so it is never drawn, and the prior gives it probability 0, which makes its NLL infinite on a split where it is labeled. The command lists such classes. `--class-pseudo-count c` (`ClassPrior.class_pseudo_count`) adds $c$ to the training support of every class, e.g. 1 for Laplace's rule of succession.

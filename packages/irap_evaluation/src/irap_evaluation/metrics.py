@@ -383,15 +383,20 @@ def _compute_confusion_matrix_metrics(confusion_matrix: np.ndarray) -> dict[str,
     num_correct = true_positives.sum(-1)
     metrics["n"] = n
     metrics["A"] = _divide(num_correct, n)
-    # Chance-corrected agreement. MCC is NaN (0/0) when every ground-truth or every predicted
-    # label is one class, kappa when every ground-truth and predicted label is the same class.
+    # Chance-corrected agreement. kappa is NaN (0/0) when every ground-truth and predicted label
+    # is the same class, MCC when every ground-truth label is one class.
     n, num_correct = n.astype(np.float64), num_correct.astype(np.float64)
     num_predicted, num_actual = num_predicted.astype(np.float64), num_actual.astype(np.float64)
     agreement_by_chance = (num_predicted * num_actual).sum(-1)
     numerator = num_correct * n - agreement_by_chance
     metrics["kappa"] = _divide(numerator, n ** 2 - agreement_by_chance)
-    metrics["MCC"] = _divide(numerator, np.sqrt((n ** 2 - (num_predicted ** 2).sum(-1))
-                                                * (n ** 2 - (num_actual ** 2).sum(-1))))
+    predicted_variation = n ** 2 - (num_predicted ** 2).sum(-1)
+    actual_variation = n ** 2 - (num_actual ** 2).sum(-1)
+    # MCC is also 0/0 when every predicted label is one class. It is then 0, the value of random
+    # predictions and of kappa. As NaN, attribute averages would leave out the attribute, which
+    # would favour models that never predict its rare classes.
+    metrics["MCC"] = np.where((predicted_variation == 0) & (actual_variation > 0), 0.0,
+                              _divide(numerator, np.sqrt(predicted_variation * actual_variation)))
     return metrics
 
 
