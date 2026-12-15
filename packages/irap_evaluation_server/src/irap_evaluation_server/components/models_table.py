@@ -130,7 +130,7 @@ def make_models_table_html(groups: T.Sequence[MethodGroup], split_names: T.Seque
                              f' {NATIVE_CHOICE_ATTRIBUTES} data-model-id="{model.id}"'
                              f'{" checked" if model.id in selected_model_ids else ""}></td>')
             label_html = (f"<span{make_title_attribute(model.shown_label)}>"
-                          f"{make_model_link_html(model.id, model.seed_label)}</span>")
+                          f"{make_model_link_html(model.id, str(model.seed))}</span>")
             rows.append(
                 f"<tr>{checkbox_html}<td>{label_html}</td>"
                 f"{''.join(_make_submission_cell_html(summary, s) for s in split_names)}"

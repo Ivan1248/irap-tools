@@ -398,11 +398,6 @@ class Model:
         """The label shown on the pages: `label` with the method display name."""
         return ie.format_model_label(self.shown_method_name, self.seed)
 
-    @property
-    def seed_label(self) -> str:
-        """Identifies the model among the models of its method, e.g. 'seed3'."""
-        return f"seed{self.seed}"
-
 
 @dc.dataclass(frozen=True)
 class Submission:

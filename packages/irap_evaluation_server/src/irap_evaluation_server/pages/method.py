@@ -202,7 +202,7 @@ class _MethodPage:
         async def on_description_saved(description: str) -> None:
             description = description.strip()
             changes = [c for m in self.snapshot.group.models
-                       if (c := describe_description_change(m.model.seed_label,
+                       if (c := describe_description_change(m.model.label,
                                                             m.model.description,
                                                             description)) is not None]
             if changes and not await confirm_changes("Save description", changes, "Save"):
@@ -212,11 +212,13 @@ class _MethodPage:
 
         async def on_delete_method_clicked() -> None:
             group = self.snapshot.group
-            seeds = ", ".join(m.model.seed_label for m in group.models)
+            seeds = ", ".join(str(m.model.seed) for m in group.models)
+            models_text = (f"its model with the seed {seeds}" if len(group.models) == 1
+                           else f"its {len(group.models)} models with the seeds {seeds}")
             display_name_text = ("" if group.method_display_name is None
                                  else ", and its display name")
             changes = [f"Permanently deletes the method {group.method_name} on {self.dataset}:"
-                       f" its {len(group.models)} models ({seeds}) with all their prediction files"
+                       f" {models_text}, with all their prediction files"
                        f" and their scores{display_name_text}. To keep a copy, first download the"
                        f" prediction files (.zip) of each model on its Model page, which can be"
                        f" uploaded again."]
@@ -342,7 +344,7 @@ class _MethodPage:
                     sanitize=False)
         if unscored := scorings.list_unscored():
             ui.label("Unscored files").classes("subsection-title")
-            ui.html(make_unscored_files_html(unscored, lambda s: s.model.seed_label),
+            ui.html(make_unscored_files_html(unscored, lambda s: s.shown_label),
                     sanitize=False)
 
     # Actions ######################################################################################

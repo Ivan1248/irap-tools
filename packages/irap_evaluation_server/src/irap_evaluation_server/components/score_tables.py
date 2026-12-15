@@ -357,13 +357,15 @@ def _make_compared_cells_html(rows: T.Sequence[MethodScores],
 def _make_seed_links_html(row: MethodScores, scope: ScoresScope) -> str:
     """Make a link to each model of a row, labeled by its seed."""
     return ", ".join(scope.make_model_link_html(m.submission.model.id,
-                                                m.submission.model.seed_label)
+                                                str(m.submission.model.seed))
                      for m in row.scored_models)
 
 
 def _make_model_links_html(row: MethodScores, scope: ScoresScope) -> str:
     """Make the number of models, with a link to each, labeled by seed."""
-    return f'{row.num_models} <span class="muted">({_make_seed_links_html(row, scope)})</span>'
+    seeds_label = "seed" if row.num_models == 1 else "seeds"
+    return (f'{row.num_models} <span class="muted">({seeds_label}'
+            f' {_make_seed_links_html(row, scope)})</span>')
 
 
 def _make_row_cells_html(row: MethodScores, metric_cells: T.Iterable[str],
