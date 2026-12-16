@@ -3,6 +3,7 @@
 import dataclasses as dc
 import functools
 import itertools
+import os
 import threading
 import typing as T
 from pathlib import Path
@@ -245,14 +246,15 @@ class DatasetContext:
 
     def find_segment_image(self, segment_id: str) -> Path | None:
         """Find the RGB image of a segment in `config.dataset_dir`, None if the segment has no
-        image, the file does not exist, or its path in the metadata leads outside the
-        directory."""
-        dataset_dir = self.config.dataset_dir
-        relative = self.metadata.segment_id_to_data_paths_rel.get(segment_id, {}).get("rgb")
-        if relative in (None, NO_DATA_PATH):
+        image, the file does not exist, or the image path in the metadata leads outside the
+        directory, e.g. with '..'. Symlinks in the directory can lead outside it."""
+        relative_path = self.metadata.segment_id_to_data_paths_rel.get(segment_id, {}).get("rgb")
+        if relative_path in (None, NO_DATA_PATH):
             return None
-        path = (dataset_dir / relative).resolve()
-        return path if path.is_relative_to(dataset_dir.resolve()) and path.is_file() else None
+        # Not `Path.resolve`, which would refuse the frames behind a symlink.
+        dataset_dir = os.path.abspath(self.config.dataset_dir)
+        path = Path(os.path.abspath(os.path.join(dataset_dir, relative_path)))
+        return path if path.is_relative_to(dataset_dir) and path.is_file() else None
 
     def check_predicted_classes(self, predictions: ie.Predictions) -> None:
         """Check that the predicted attributes and their iRAP codes are those of the dataset.

@@ -6,6 +6,7 @@ import pytest
 from download_helpers import (
     build_test_download,
     read_json,
+    replace_frames_by_link,
     write_download_source_dir,
     write_json,
 )
@@ -81,6 +82,14 @@ def test_build_download(source_dir, tmp_path):
         assert metadata.splits[split] == original.splits[split]
         assert all(metadata.segment_id_to_road_data[s] == original.segment_id_to_road_data[s]
                    for s in metadata.splits[split])
+
+
+def test_build_download_packs_the_frames_of_a_linked_directory(source_dir, tmp_path):
+    expected = (source_dir / "FRAMES" / "road" / "0000.png").read_bytes()
+    replace_frames_by_link(source_dir, tmp_path / "shared_frames")
+    build_test_download(source_dir, tmp_path / "downloads")
+    _extract(tmp_path / "downloads" / DATASET, "full", tmp_path / "full")
+    assert (tmp_path / "full" / "FRAMES" / "road" / "0000.png").read_bytes() == expected
 
 
 def test_build_download_at_the_full_level_only(source_dir, tmp_path):

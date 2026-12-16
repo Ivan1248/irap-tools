@@ -2,6 +2,7 @@
 downloads."""
 
 import json
+import sys
 from pathlib import Path
 
 from irap_data.metadata import MetaFiles
@@ -48,6 +49,18 @@ def write_download_source_dir(parent_dir: Path) -> Path:
     (path / "_raw").mkdir()
     (path / "_raw" / "coding_table.xlsx").write_bytes(b"raw")
     return path
+
+
+def replace_frames_by_link(dataset_dir: Path, target: Path) -> None:
+    """Move the `FRAMES` directory of a dataset directory to `target`, and replace `FRAMES` by a
+    link to `target`."""
+    link = dataset_dir / "FRAMES"
+    link.rename(target)
+    if sys.platform == "win32":  # Creating a symlink needs a privilege on Windows.
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
 
 
 def build_test_download(source_dir: Path, downloads_dir: Path,

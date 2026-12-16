@@ -5,6 +5,7 @@ import time
 
 import irap_evaluation as ie
 import pytest
+from download_helpers import replace_frames_by_link
 from irap_data.metadata import MetaFiles
 from run_helpers import OTHER_SPLIT, with_split
 from synthetic_vietnam import DATASET, SPLIT, make_predictions
@@ -118,7 +119,7 @@ def test_model_compatible_sets_are_cached_by_context_and_in_split_offsets(
         ie.MODEL_COMPATIBLE_SET_NAME] is in_split_set
 
 
-def test_segment_images_must_be_in_the_dataset_directory(dataset_contexts, tmp_path):
+def test_segment_image_paths_must_stay_in_the_dataset_directory(dataset_contexts, tmp_path):
     context = dataset_contexts[DATASET]
     segment_id = context.metadata.splits[SPLIT][0]
     path = (context.config.dataset_dir
@@ -126,7 +127,9 @@ def test_segment_images_must_be_in_the_dataset_directory(dataset_contexts, tmp_p
     assert context.find_segment_image(segment_id) is None  # No image file.
     path.parent.mkdir(parents=True)
     path.write_bytes(b"png")
-    assert context.find_segment_image(segment_id) == path.resolve()
+    assert context.find_segment_image(segment_id) == path
+    replace_frames_by_link(context.config.dataset_dir, tmp_path / "shared_frames")
+    assert context.find_segment_image(segment_id) == path
     (tmp_path / "outside.png").write_bytes(b"png")
     context.metadata.segment_id_to_data_paths_rel[segment_id] = {"rgb": "../outside.png"}
     assert context.find_segment_image(segment_id) is None

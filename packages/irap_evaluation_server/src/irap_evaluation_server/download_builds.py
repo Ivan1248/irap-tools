@@ -319,11 +319,10 @@ def plan_download_build(dataset_dir: Path, private_splits: T.Collection[str],
                          f" Move them away, or add them to METADATA_FILE_NAMES or"
                          f" UNSHIPPED_ENTRY_NAMES.")
 
-    resolved_dir = dataset_dir.resolve()
     frames = []
     for path, path_splits in path_to_splits.items():
         file_path = dataset_dir / path
-        if not file_path.is_file() or not file_path.resolve().is_relative_to(resolved_dir):
+        if not file_path.is_file():
             raise ValueError(f"The frame {path!r} is not a file in {dataset_dir}.")
         frames.append(FrameFile(path=path, split=min(path_splits),
                                 size=file_path.stat().st_size))
