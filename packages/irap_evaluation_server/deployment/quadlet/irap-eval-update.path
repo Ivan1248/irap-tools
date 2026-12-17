@@ -1,0 +1,10 @@
+# Starts irap-eval-update.service when an owner requests an update in the app.
+# Install in ~/.config/systemd/user/.
+[Unit]
+Description=Requests of updates of the iRAP evaluation server
+
+[Path]
+PathExists=%h/data/irap-eval/updates/requests/update
+
+[Install]
+WantedBy=default.target

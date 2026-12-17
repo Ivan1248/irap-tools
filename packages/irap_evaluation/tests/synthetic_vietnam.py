@@ -2,7 +2,9 @@
 results for it."""
 
 import dataclasses as dc
+import itertools
 import json
+import typing as T
 from pathlib import Path
 
 import numpy as np
@@ -41,28 +43,33 @@ def _write_json(path: Path, obj) -> None:
     path.write_text(json.dumps(obj), encoding="utf-8")
 
 
-def write_metadata_dir(path: Path, num_training_roads: int = 0) -> Path:
+def write_metadata_dir(path: Path, num_training_roads: int = 0, num_test_roads: int = 0,
+                       attribute_to_codes: T.Mapping[str, T.Sequence[int]] = ATTRIBUTE_CODES
+                       ) -> Path:
     """Write metadata of NUM_ROADS roads of ROAD_LENGTH segments in the 'val' split, and of
-    `num_training_roads` more in the 'train' split, if any.
+    `num_training_roads` more in the 'train' split and `num_test_roads` in the 'test' split, if
+    any.
 
-    'Curvature' is missing (-1) in every fifth segment.
+    'Curvature', which `attribute_to_codes` must have, is missing (-1) in every fifth segment.
     """
     rng = np.random.default_rng(0)
     path.mkdir(parents=True, exist_ok=True)
+    split_to_num_roads = {SPLIT: NUM_ROADS, "train": num_training_roads, "test": num_test_roads}
     road_to_seq = {f"road{r}": [f"{r}{i:03d}" for i in range(ROAD_LENGTH)]
-                   for r in range(NUM_ROADS + num_training_roads)}
+                   for r in range(sum(split_to_num_roads.values()))}
     segments = [sid for seq in road_to_seq.values() for sid in seq]
-    split_to_roads = {SPLIT: list(road_to_seq)[:NUM_ROADS],
-                      **({"train": list(road_to_seq)[NUM_ROADS:]} if num_training_roads else {})}
+    road_iterator = iter(road_to_seq)
+    split_to_roads = {split: list(itertools.islice(road_iterator, num_roads))
+                      for split, num_roads in split_to_num_roads.items() if num_roads}
     _write_json(path / MetaFiles.ATTRIBUTE_METADATA, {
-        "attribute_to_idx": {a: i for i, a in enumerate(ATTRIBUTE_CODES)},
+        "attribute_to_idx": {a: i for i, a in enumerate(attribute_to_codes)},
         "attribute_value_to_irap_number": {a: {f"{a} {c}": c for c in codes}
-                                           for a, codes in ATTRIBUTE_CODES.items()}})
+                                           for a, codes in attribute_to_codes.items()}})
     _write_json(path / MetaFiles.SEGMENT_ID_TO_DATA_PATHS,
                 {sid: {"rgb": f"FRAMES/road/{sid}.png"} for sid in segments})
 
     def road_data(road: int, position: int):
-        codes = {a: int(rng.choice(c)) for a, c in ATTRIBUTE_CODES.items()}
+        codes = {a: int(rng.choice(c)) for a, c in attribute_to_codes.items()}
         if position % 5 == 0:
             codes["Curvature"] = -1
         return {"section": f"section{road}", "distance_km": 0.02 * position, "length_km": 0.02,

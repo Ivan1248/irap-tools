@@ -1,5 +1,5 @@
 """The builds of the dataset downloads that are served, and the checks of a download request,
-which Caddy asks the app for before it serves a file (`forward_auth`, see the README).
+which Caddy asks the app for before it serves a file (`forward_auth`, see `docs/deployment.md`).
 
 A build is served only if its manifest matches the server: the dataset is offered, and the
 build was made with the configured private splits and levels from the metadata files of the

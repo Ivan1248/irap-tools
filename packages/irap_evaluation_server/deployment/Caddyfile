@@ -1,4 +1,4 @@
-# Caddy in front of the evaluation server (see ../README.md#public-deployment).
+# Caddy in front of the evaluation server (see ../docs/deployment.md).
 # Install as /etc/caddy/Caddyfile, with the server's DNS name in place of eval.example.org. Caddy
 # gets and renews a Let's Encrypt certificate for the name.
 eval.example.org {
@@ -20,7 +20,7 @@ eval.example.org {
 		# No script-src, since NiceGUI needs inline scripts and eval.
 		Content-Security-Policy "frame-ancestors 'none'; form-action 'self'; base-uri 'none'; object-src 'none'"
 	}
-	# The dataset downloads (see ../README.md#dataset-downloads), only with downloads_dir in
+	# The dataset downloads (see ../docs/deployment.md#dataset-downloads), only with downloads_dir in
 	# server.toml. Caddy asks the app before it serves a file, and passes on a refusal. The root
 	# holds the downloads directory, so that the URL path is the file path. The app checks the
 	# path that the client sent, and answers 404 to anything that is not a file of a build.

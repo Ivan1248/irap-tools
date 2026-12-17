@@ -3,14 +3,14 @@ panels and elements shared by the pages."""
 
 import contextlib
 import html
-import importlib.metadata
 import typing as T
 from pathlib import Path
 
 from nicegui import ui
 from nicegui.elements.mixins.text_element import TextElement
 
-from ..accounts import Account, can_write, is_admin
+from ..accounts import Account, can_write, is_admin, is_owner
+from ..server_updates import get_running_version_label
 from .routes import (
     ACCOUNTS_PAGE_PATH,
     ACTION_LOG_PAGE_PATH,
@@ -20,6 +20,7 @@ from .routes import (
     METHODOLOGY_PAGE_PATH,
     MODELS_PAGE_PATH,
     SCORES_PAGE_PATH,
+    SERVER_UPDATE_PAGE_PATH,
     SIGN_OUT_ENDPOINT_PATH,
     get_register_page_path,
     get_sign_in_page_path,
@@ -31,15 +32,16 @@ NAVIGATION_PAGES = (("Scores", SCORES_PAGE_PATH), ("Analysis", ANALYSIS_PAGE_PAT
                     ("Methodology", METHODOLOGY_PAGE_PATH))
 #: (Title, path) of the pages in the Admin menu of the navigation, which only admins see.
 ADMIN_PAGES = (("Accounts", ACCOUNTS_PAGE_PATH), ("Display settings", DISPLAY_SETTINGS_PAGE_PATH))
+#: (Title, path) of the further pages in the Admin menu of owners.
+OWNER_PAGES = (("Server update", SERVER_UPDATE_PAGE_PATH),)
 
 #: The repository of the server's source code, which the footer links to.
 REPOSITORY_URL = "https://github.com/Ivan1248/irap-tools"
 #: The specification of prediction files, which the upload form links to.
 PREDICTION_FORMAT_URL = (f"{REPOSITORY_URL}/blob/main/packages/irap_evaluation/docs/"
                          f"prediction_format.md")
-#: The version of the installed package, which the footer shows. An editable install updates it
-#: only when it is installed again.
-_SERVER_VERSION = importlib.metadata.version("irap-evaluation-server")
+#: The version that the footer shows.
+_SERVER_VERSION_LABEL = get_running_version_label()
 
 _STYLES = Path(__file__).with_name("styles.css").read_text(encoding="utf-8")
 
@@ -75,16 +77,20 @@ def _make_sign_in_html(account: Account | None) -> str:
                                page_url, "Sign out")
 
 
-def _create_admin_menu(current_path: str) -> None:
+def _create_admin_menu(current_path: str, pages: T.Sequence[tuple[str, str]]) -> None:
     """Create the Admin menu of the navigation, whose links `styles.css` shows while the pointer
     is over its title or the title has the focus, e.g. after a tap, without state that a render of
-    the page would reset."""
-    is_current = any(path == current_path for _, path in ADMIN_PAGES)
+    the page would reset.
+
+    Args:
+        pages: (Title, path) of its pages.
+    """
+    is_current = any(path == current_path for _, path in pages)
     with ui.element("div").classes("nav-menu"):
         TextElement(tag="span", text="Admin ▾").classes(
             "nav-menu-title current" if is_current else "nav-menu-title").props("tabindex=0")
         with ui.element("div").classes("nav-menu-items"):
-            for title, path in ADMIN_PAGES:
+            for title, path in pages:
                 ui.link(title, path).classes("current" if path == current_path else "")
 
 
@@ -111,14 +117,15 @@ def create_page_frame(current_path: str, account: Account | None,
             for title, path in pages:
                 ui.link(title, path).classes("current" if path == current_path else "")
             if is_admin(account):
-                _create_admin_menu(current_path)
+                _create_admin_menu(current_path,
+                                   ADMIN_PAGES + (OWNER_PAGES if is_owner(account) else ()))
         ui.html(_make_sign_in_html(account), sanitize=False).classes("sign-in")
     content = ui.element("main").classes(
         "page-content fills-window" if fills_window else "page-content")
     # Before the page creates its content, which can await, e.g. scoring, so that the footer is
     # on the page from the start.
     with ui.element("footer").classes("page-footer"):
-        ui.label(f"irap-evaluation-server {_SERVER_VERSION}")
+        ui.label(f"irap-evaluation-server {_SERVER_VERSION_LABEL}")
         ui.link("GitHub", REPOSITORY_URL, new_tab=True)
     with content:
         yield content

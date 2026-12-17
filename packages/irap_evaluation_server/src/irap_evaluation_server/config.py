@@ -7,6 +7,7 @@ Example::
     port = 8600                   # optional
     is_served_over_https = true   # optional, default false
     downloads_dir = "/downloads"  # optional, the dataset downloads (`download_builds`)
+    updates_dir = "updates"       # optional, lets owners update the server (`update_files`)
 
     [datasets.iRAP-Vietnam-2026-11-26]   # a key of irap_data.DATASET_PRESETS
     dataset_dir = "/data/iRAP-Vietnam-2026-11-26"
@@ -91,6 +92,8 @@ class ServerConfig:
             account, only over HTTPS.
         downloads_dir: The directory of the dataset downloads (`download_builds`), or None
             without downloads.
+        updates_dir: The directory in which the app and the host of its container exchange server
+            updates (`update_files`), or None if owners cannot update the server in the app.
     """
 
     data_dir: Path
@@ -99,6 +102,7 @@ class ServerConfig:
     port: int = DEFAULT_PORT
     is_served_over_https: bool = DEFAULT_IS_SERVED_OVER_HTTPS
     downloads_dir: Path | None = None
+    updates_dir: Path | None = None
 
 
 def _check_keys(table: T.Mapping[str, T.Any], required: set[str], optional: set[str],
@@ -158,10 +162,12 @@ def load_server_config(path: str | Path) -> ServerConfig:
         table = tomllib.load(file)
     base_dir = path.parent.resolve()
     _check_keys(table, {"data_dir", "datasets"},
-                {"host", "port", "is_served_over_https", "downloads_dir"}, str(path))
+                {"host", "port", "is_served_over_https", "downloads_dir", "updates_dir"}, str(path))
     _check_type(table["data_dir"], str, f"{path}: data_dir")
     if (downloads_dir := table.get("downloads_dir")) is not None:
         _check_type(downloads_dir, str, f"{path}: downloads_dir")
+    if (updates_dir := table.get("updates_dir")) is not None:
+        _check_type(updates_dir, str, f"{path}: updates_dir")
     _check_type(table.get("host", DEFAULT_HOST), str, f"{path}: host")
     _check_type(table.get("port", DEFAULT_PORT), int, f"{path}: port")
     _check_type(table.get("is_served_over_https", DEFAULT_IS_SERVED_OVER_HTTPS), bool,
@@ -183,4 +189,5 @@ def load_server_config(path: str | Path) -> ServerConfig:
         datasets=datasets,
         host=table.get("host", DEFAULT_HOST), port=table.get("port", DEFAULT_PORT),
         is_served_over_https=table.get("is_served_over_https", DEFAULT_IS_SERVED_OVER_HTTPS),
-        downloads_dir=None if downloads_dir is None else base_dir / downloads_dir)
+        downloads_dir=None if downloads_dir is None else base_dir / downloads_dir,
+        updates_dir=None if updates_dir is None else base_dir / updates_dir)

@@ -1,0 +1,9 @@
+# Looks for a new release of the evaluation server, which the Server update page then shows.
+# irap-eval-update-check.timer starts it. Install in ~/.config/systemd/user/.
+[Unit]
+Description=Check for updates of the iRAP evaluation server
+
+[Service]
+Type=oneshot
+Environment=PYTHONPATH=%h/projects/irap-tools/packages/irap_evaluation_server/src
+ExecStart=/usr/bin/python3 -m irap_evaluation_server.host_update check --instance-dir %h/data/irap-eval

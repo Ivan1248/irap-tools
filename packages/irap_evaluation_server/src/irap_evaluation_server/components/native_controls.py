@@ -110,8 +110,8 @@ def create_native_grouped_select(label: str, groups: T.Mapping[str, T.Mapping[st
 
 
 def create_native_input(label: str, value: str, on_change: T.Callable[[str], None], *,
-                        input_type: str = "text", placeholder: str = "",
-                        size: int | None = None) -> ui.element:
+                        input_type: str = "text", placeholder: str = "", size: int | None = None,
+                        autocomplete: str | None = None) -> ui.element:
     """Create a labeled `<input>`. `on_change` gets the value when the input loses focus or
     Enter is pressed, which is before a click elsewhere is handled.
 
@@ -124,11 +124,15 @@ def create_native_input(label: str, value: str, on_change: T.Callable[[str], Non
         on_change: Gets the new value. It can be async.
         input_type: The `type` attribute, e.g. 'number'.
         size: The width in characters, or None for the browser default.
+        autocomplete: The `autocomplete` attribute, e.g. 'current-password', or None for the
+            browser default.
     """
     element = _create_text_control("input", label, value, on_change, placeholder)
     element.props["type"] = input_type
     if size is not None:
         element.props["size"] = size
+    if autocomplete is not None:
+        element.props["autocomplete"] = autocomplete
     return element
 
 

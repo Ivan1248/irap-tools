@@ -1,9 +1,11 @@
-# The configuration of a public server behind Caddy (see ../README.md#public-deployment).
-# Install as /srv/irap-eval/server.toml and set the dataset directories.
+# The configuration of the container (see ../docs/deployment.md). The paths are those inside it.
+# Install as ~/data/irap-eval/server.toml and set the datasets.
 data_dir = "data"
-host = "127.0.0.1"   # only Caddy connects
-port = 8600
+host = "0.0.0.0"   # the port is published only on 127.0.0.1 of the host
 is_served_over_https = true
+updates_dir = "updates"
+# downloads_dir = "/downloads"
 
 [datasets.iRAP-Vietnam-2026-11-26]
-dataset_dir = "/data/iRAP-Vietnam-2026-11-26"
+dataset_dir = "/datasets/iRAP-Vietnam-2026-11-26"
+# download_levels = ["standard", "full"]

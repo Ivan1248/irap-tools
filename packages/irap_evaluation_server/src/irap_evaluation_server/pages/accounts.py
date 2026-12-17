@@ -6,7 +6,7 @@ import typing as T
 
 from nicegui import ui
 
-from ..accounts import PERMISSION_DESCRIPTIONS, PERMISSIONS, Account, is_admin
+from ..accounts import PERMISSION_DESCRIPTIONS, Account, get_assignable_permissions, is_admin
 from ..components.account_sessions import AccountSessions
 from ..components.changes import run_admin_change
 from ..components.confirmation_dialog import confirm_changes
@@ -27,28 +27,34 @@ from ..config import DOWNLOAD_LEVELS, DownloadLevel
 from ..download_access import DownloadAccessStore
 
 
-def _make_account_row_html(account: Account) -> str:
+def _make_account_row_html(account: Account, viewer: Account | None) -> str:
+    """Make a row with the controls that the viewer may use."""
     name = html.escape(account.name)
-    options = "".join(f'<option value="{p}"{" selected" if p == account.permission else ""}>'
-                      f"{p}</option>" for p in PERMISSIONS)
-    return (f"<tr><td>{name}</td>"
-            f'<td><select {NATIVE_CHOICE_ATTRIBUTES} data-permission-of="{name}">{options}</select>'
-            f"</td><td>{format_utc_time(account.registered_at)}</td>"
-            f'<td><button class="native-control" type="button" data-remove="{name}">Remove'
-            f"</button></td></tr>")
+    if permissions := get_assignable_permissions(viewer, account):
+        options = "".join(f'<option value="{p}"{" selected" if p == account.permission else ""}>'
+                          f"{p}</option>" for p in permissions)
+        permission_html = (f'<select {NATIVE_CHOICE_ATTRIBUTES} data-permission-of="{name}">'
+                           f"{options}</select>")
+        remove_html = (f'<button class="native-control" type="button" data-remove="{name}">Remove'
+                       f"</button>")
+    else:
+        permission_html, remove_html = account.permission, ""
+    return (f"<tr><td>{name}</td><td>{permission_html}</td>"
+            f"<td>{format_utc_time(account.registered_at)}</td><td>{remove_html}</td></tr>")
 
 
 def _create_accounts_table(sessions: AccountSessions) -> None:
     """Create the table of the accounts, in which an admin changes them. The store checks that
-    the signed-in account is still an admin when a change runs."""
+    the signed-in account may still make a change when it runs."""
     accounts = sessions.accounts
 
     @ui.refreshable
     def show_table() -> None:
         # Plain HTML, which a render of the page does not change, so a select keeps the user's
         # choice until the table is refreshed after the change.
-        ui.html(make_table_html(["Account", "Permission", "Registered", ""],
-                                [_make_account_row_html(a) for a in accounts.list_accounts()]),
+        viewer = sessions.get_account()
+        rows = [_make_account_row_html(a, viewer) for a in accounts.list_accounts()]
+        ui.html(make_table_html(["Account", "Permission", "Registered", ""], rows),
                 sanitize=False).on(
             "change", lambda e: on_permission_changed(e.args["name"], e.args["permission"]),
             js_handler="(e) => { const select = e.target.closest('[data-permission-of]');"

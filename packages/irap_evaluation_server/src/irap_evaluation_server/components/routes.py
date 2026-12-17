@@ -34,6 +34,8 @@ REGISTER_PAGE_PATH = "/register"
 ACCOUNTS_PAGE_PATH = "/accounts"
 #: Where admins choose the default view and the shown metrics (`display_settings`).
 DISPLAY_SETTINGS_PAGE_PATH = "/display-settings"
+#: Where owners update the server (`server_updates`).
+SERVER_UPDATE_PAGE_PATH = "/server-update"
 #: Endpoints of plain forms, with the form field `next`.
 SIGN_IN_ENDPOINT_PATH = "/api/sign-in"
 REGISTER_ENDPOINT_PATH = "/api/register"

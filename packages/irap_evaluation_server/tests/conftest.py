@@ -23,6 +23,11 @@ def synthetic_preset(monkeypatch):
     use_synthetic_preset(monkeypatch)
 
 
+@pytest.fixture(autouse=True)
+def fast_password_hashes(monkeypatch):
+    monkeypatch.setattr("irap_evaluation_server.accounts._SCRYPT_N", 2 ** 4)
+
+
 @pytest.fixture
 def dataset_dir(tmp_path: Path) -> Path:
     return write_metadata_dir(tmp_path / "IRAP_Vietnam")

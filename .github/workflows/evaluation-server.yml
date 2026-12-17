@@ -1,0 +1,143 @@
+# Tests the evaluation server and the packages that it uses, and checks its container image,
+# including the update from the previous release. For a tag irap_evaluation_server-<version>, it then
+# publishes the checked image, which the servers install (see Updates in
+# packages/irap_evaluation_server/docs/deployment.md).
+name: Evaluation server
+
+on:
+  push:
+    branches: [main]
+    tags: ["irap_evaluation_server-*"]
+    # GitHub does not apply these to tags.
+    paths: &paths
+      - .containerignore
+      - .github/workflows/evaluation-server.yml
+      - packages/irap_data/**
+      - packages/irap_evaluation/**
+      - packages/irap_evaluation_server/**
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # A release is not cancelled.
+  cancel-in-progress: ${{ github.ref_type == 'branch' }}
+
+env:
+  IMAGE: ghcr.io/ivan1248/irap-eval-server
+  SERVER_DIR: packages/irap_evaluation_server
+  # The commit in production when the workflow was added. The update is checked from it until there
+  # is a tagged release.
+  FIRST_PRODUCTION_COMMIT: 1a0174e
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [irap_data, irap_evaluation, irap_evaluation_server]
+    env:
+      PACKAGE_DIR: packages/${{ matrix.package }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          python-version: "3.13"  # That of the image.
+      - name: Run the tests with the CPU version of PyTorch
+        if: matrix.package == 'irap_data'
+        run: |
+          sudo apt-get update && sudo apt-get install --yes --no-install-recommends libgl1
+          uv venv
+          uv pip install --torch-backend cpu --editable "$PACKAGE_DIR[test,torch]"
+          uv run --no-project python -m pytest "$PACKAGE_DIR/tests"
+      - name: Run the tests
+        if: matrix.package != 'irap_data'
+        run: uv run --project "$PACKAGE_DIR" --extra test python -m pytest "$PACKAGE_DIR/tests"
+
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # With the tags of the releases.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          python-version: "3.13"
+
+      - name: Check the version
+        run: |
+          version=$(uv version --project "$SERVER_DIR" --short --frozen)
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "REVISION=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            if [[ "$GITHUB_REF_NAME" != "irap_evaluation_server-$version" ]]; then
+              echo "::error::The tag $GITHUB_REF_NAME does not match the version $version."
+              exit 1
+            fi
+            if ! git merge-base --is-ancestor HEAD origin/main; then
+              echo "::error::The tagged commit is not on main."
+              exit 1
+            fi
+          fi
+
+      - name: Build the image
+        run: >
+          docker build --tag "$IMAGE:$VERSION" --build-arg "VERSION=$VERSION"
+          --build-arg "REVISION=$REVISION" --file "$SERVER_DIR/deployment/Containerfile" .
+
+      - name: Build the image of the previous release
+        run: |
+          previous=$(git describe --tags --abbrev=0 --match 'irap_evaluation_server-*' HEAD^ \
+              2>/dev/null || echo "$FIRST_PRODUCTION_COMMIT")
+          echo "The previous release is $previous."
+          git worktree add --detach "$RUNNER_TEMP/previous" "$previous"
+          docker build --tag previous-release \
+              --file "$RUNNER_TEMP/previous/$SERVER_DIR/deployment/Containerfile" \
+              "$RUNNER_TEMP/previous"
+
+      - name: Check the image and the update from the previous release
+        run: >
+          uv run --project "$SERVER_DIR" --extra test python "$SERVER_DIR/deployment/check_image.py"
+          "$IMAGE:$VERSION" --previous-image previous-release
+
+      - name: Save the image
+        if: github.ref_type == 'tag'
+        run: docker save "$IMAGE:$VERSION" | zstd -T0 -o image.tar.zst
+      - uses: actions/upload-artifact@v7
+        if: github.ref_type == 'tag'
+        with:
+          name: image
+          path: image.tar.zst
+          compression-level: 0
+          retention-days: 1
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: [test, image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Required reviewers can be set for it in the settings of the repository.
+    environment: release
+    permissions:
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: image
+      - name: Publish the checked image
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          version=${GITHUB_REF_NAME#irap_evaluation_server-}
+          zstd --decompress --stdout image.tar.zst | docker load
+          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$GITHUB_TOKEN"
+          docker push "$IMAGE:$version"
+          docker tag "$IMAGE:$version" "$IMAGE:latest"
+          docker push "$IMAGE:latest"

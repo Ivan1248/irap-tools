@@ -1,0 +1,30 @@
+# The evaluation server in a rootless Podman container, as a systemd service of its user (Quadlet),
+# behind Caddy (see ../../docs/deployment.md).
+# Install in ~/.config/containers/systemd/ and set the directories of the datasets and downloads.
+[Unit]
+Description=iRAP evaluation server
+
+[Container]
+ContainerName=irap-eval-server
+# The update (irap-eval-update.service) gives this name to the installed release.
+Image=localhost/irap-eval-server:current
+Pull=never
+Exec=/irap-eval/server.toml
+RunInit=true
+NoNewPrivileges=true
+DropCapability=ALL
+PublishPort=127.0.0.1:8600:8600
+# Of the instance directory, only the data and the update requests are writable. The update needs
+# the mount of data/.
+Volume=%h/data/irap-eval:/irap-eval:ro
+Volume=%h/data/irap-eval/data:/irap-eval/data
+Volume=%h/data/irap-eval/updates/requests:/irap-eval/updates/requests
+Volume=/srv/datasets:/datasets:ro
+Volume=/srv/irap-eval/downloads:/downloads:ro
+
+[Service]
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

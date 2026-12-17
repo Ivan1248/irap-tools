@@ -1,0 +1,13 @@
+# Updates the evaluation server to the newest release (../../src/irap_evaluation_server/host_update.py).
+# irap-eval-update.path starts it when an owner requests an update in the app. To start it by hand:
+#   systemctl --user start irap-eval-update
+# Install in ~/.config/systemd/user/.
+[Unit]
+Description=Update of the iRAP evaluation server
+
+[Service]
+Type=oneshot
+Environment=PYTHONPATH=%h/projects/irap-tools/packages/irap_evaluation_server/src
+ExecStart=/usr/bin/python3 -m irap_evaluation_server.host_update update --instance-dir %h/data/irap-eval
+# If the update is killed while the server is stopped. Otherwise the server is already running.
+ExecStopPost=/usr/bin/systemctl --user start --no-block irap-eval-server.service

@@ -22,6 +22,7 @@ from .label_reviews import LabelReviewStore
 from .prediction_analysis import AlignedPredictionsCache
 from .scoring import ScoreStore
 from .scoring_worker import ScoringWorker
+from .server_updates import ServerUpdates
 from .vendor_libraries import (
     MAP_LIBRARY_FILES,
     MATH_LIBRARY_FILES,
@@ -96,6 +97,7 @@ def main(argv: list[str] | None = None) -> None:
     from .pages.model import register_model_page
     from .pages.models import register_models_pages
     from .pages.scores import register_scores_page
+    from .pages.server_update import register_server_update_page
     from .pages.sign_in import register_sign_in_pages
 
     vendor_dir = config.data_dir / "vendor"
@@ -123,7 +125,7 @@ def main(argv: list[str] | None = None) -> None:
     accounts = AccountStore(config.data_dir)
     if not accounts.has_accounts():
         print(f"There are no accounts yet. The first to register at {REGISTER_PAGE_PATH} becomes"
-              f" the admin.")
+              f" the owner.")
     display_settings = DisplaySettingsStore(
         config.data_dir, accounts, {n: c.split_names for n, c in dataset_contexts.items()})
     display_settings.warn_about_ignored_choices()
@@ -143,6 +145,10 @@ def main(argv: list[str] | None = None) -> None:
                            {n: c.config.download_levels for n, c in dataset_contexts.items()
                             if c.config.download_levels})
     register_display_settings_page(display_settings, sessions)
+    updates = None if config.updates_dir is None else ServerUpdates(config.updates_dir, accounts)
+    if updates is not None and (problem := updates.describe_problem()) is not None:
+        print(f"Updates cannot be requested: {problem}")
+    register_server_update_page(updates, sessions)
     register_scores_page(dataset_contexts, scoring_worker, sessions, display_settings)
     register_analysis_page(dataset_contexts, scoring_worker,
                            AlignedPredictionsCache(archive, scoring_worker.settings),

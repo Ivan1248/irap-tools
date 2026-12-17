@@ -2,15 +2,17 @@
 
 Anyone can view the archive, also without an account. The permission of an account
 (`Permission`) says what else it may do: 'view' nothing else, 'write' also change the archive,
-review labels (`label_reviews`) and see the action log, and 'admin' also download the per-class
+review labels (`label_reviews`) and see the action log, 'admin' also download the per-class
 scores of the private splits (`datasets.DatasetContext.is_private_split`), change the
-permissions of the accounts and remove them, and change the display settings (`display_settings`).
-The first account to register is an admin, and later ones can view until an admin gives them
-more. There is always an admin.
+permissions of the accounts and remove them, and change the display settings (`display_settings`),
+and 'owner' also update the server (`server_updates`). Only owners can make an account an owner,
+or change or remove the account of an owner. The first account to register is an owner, and later
+ones can view until an admin gives them more. There is always an owner.
 
 The accounts are in `accounts.sqlite3` in the data directory, apart from the archive, with their
-download grants and tokens (`download_access`). Passwords are stored as scrypt hashes. Account
-names are unique regardless of the case of ASCII letters.
+download grants and tokens (`download_access`) and the log of the requested server updates
+(`server_updates`). Passwords are stored as scrypt hashes. Account names are unique regardless of
+the case of ASCII letters.
 """
 
 import dataclasses as dc
@@ -32,7 +34,7 @@ from .database import (
     initialize_schema,
 )
 
-Permission = T.Literal["view", "write", "admin"]
+Permission = T.Literal["view", "write", "admin", "owner"]
 #: From the least to the most.
 PERMISSIONS: tuple[Permission, ...] = T.get_args(Permission)
 PERMISSION_DESCRIPTIONS: T.Mapping[Permission, str] = {
@@ -43,6 +45,8 @@ PERMISSION_DESCRIPTIONS: T.Mapping[Permission, str] = {
     "admin": "Can also see the per-class scores of the private splits, e.g. test, download every"
              " offered dataset in full, grant downloads, change the permissions of the accounts"
              " and remove them, and change the display settings.",
+    "owner": "Can also update the server, make other accounts owners, and change or remove the"
+             " accounts of owners.",
 }
 
 DATABASE_FILE_NAME = "accounts.sqlite3"
@@ -50,7 +54,7 @@ MIN_PASSWORD_LENGTH = 8
 MAX_ACCOUNT_NAME_LENGTH = 64
 #: The version of the database schema (`PRAGMA user_version`). A database of an older version is
 #: migrated (`_MIGRATIONS`).
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 # The scrypt costs (RFC 7914), about 16 MiB and 50 ms per hash.
 _SCRYPT_N, _SCRYPT_R, _SCRYPT_P = 2 ** 14, 8, 1
 _SCRYPT_MAX_MEMORY = 64 * 2 ** 20
@@ -59,13 +63,13 @@ _HASH_LENGTH = 32
 _DUMMY_HASH = ("scrypt$16384$8$1$e00ff21556850a8850592442ecbced8b"
                "$5fb435b9ca946bd7a9823a413bb5680274aa86ef47420783e3353d5f79cf9c30")
 
-_ACCOUNTS_TABLE = f"""
-CREATE TABLE accounts (
+_ACCOUNTS_COLUMNS = f"""(
     name TEXT PRIMARY KEY COLLATE NOCASE,
     password_hash TEXT NOT NULL,
     permission TEXT NOT NULL CHECK (permission IN {PERMISSIONS}),
     registered_at TEXT NOT NULL
 )"""
+_ACCOUNTS_TABLE = f"CREATE TABLE accounts {_ACCOUNTS_COLUMNS}"
 #: The tables of the dataset downloads (`download_access`), since version 2. The grants and
 #: tokens go with their account. The logs have no foreign key, so that they keep the rows of
 #: removed accounts.
@@ -106,7 +110,13 @@ _DOWNLOAD_TABLES = (
     time TEXT NOT NULL
 )""",
 )
-_SCHEMA = "".join(f"{statement};\n" for statement in (_ACCOUNTS_TABLE, *_DOWNLOAD_TABLES))
+#: The log of the requested server updates (`server_updates`), since version 3.
+_UPDATE_REQUEST_LOG_TABLE = """CREATE TABLE update_request_log (
+    actor TEXT NOT NULL,
+    time TEXT NOT NULL
+)"""
+_SCHEMA = "".join(f"{statement};\n" for statement in (
+    _ACCOUNTS_TABLE, *_DOWNLOAD_TABLES, _UPDATE_REQUEST_LOG_TABLE))
 
 
 def _add_download_tables(connection: sqlite3.Connection) -> None:
@@ -114,8 +124,22 @@ def _add_download_tables(connection: sqlite3.Connection) -> None:
         connection.execute(statement)
 
 
+def _add_owners(connection: sqlite3.Connection) -> None:
+    """Allow the permission 'owner', make the admin who registered first an owner, and add the log
+    of the requested updates. The table is made again, since SQLite cannot change a CHECK
+    constraint. The row ids are kept, since they are the order of registration."""
+    connection.execute(f"CREATE TABLE new_accounts {_ACCOUNTS_COLUMNS}")
+    columns = "rowid, name, password_hash, permission, registered_at"
+    connection.execute(f"INSERT INTO new_accounts ({columns}) SELECT {columns} FROM accounts")
+    connection.execute("DROP TABLE accounts")
+    connection.execute("ALTER TABLE new_accounts RENAME TO accounts")
+    connection.execute("UPDATE accounts SET permission = 'owner' WHERE rowid ="
+                       " (SELECT MIN(rowid) FROM accounts WHERE permission = 'admin')")
+    connection.execute(_UPDATE_REQUEST_LOG_TABLE)
+
+
 #: Version v -> the migration from v to v + 1 (`database.initialize_schema`).
-_MIGRATIONS: dict[int, Migration] = {1: _add_download_tables}
+_MIGRATIONS: dict[int, Migration] = {1: _add_download_tables, 2: _add_owners}
 
 
 @dc.dataclass(frozen=True)
@@ -139,13 +163,33 @@ class Account:
         return hashlib.sha256(self.password_hash.encode("ascii")).hexdigest()
 
 
+def _has_permission(account: Account | None, permission: Permission) -> bool:
+    """Return whether an account, or a visitor (None), has a permission or one above it."""
+    return (account is not None
+            and PERMISSIONS.index(account.permission) >= PERMISSIONS.index(permission))
+
+
 def can_write(account: Account | None) -> bool:
     """Return whether an account, or a visitor (None), may change the archive."""
-    return account is not None and account.permission in ("write", "admin")
+    return _has_permission(account, "write")
 
 
 def is_admin(account: Account | None) -> bool:
-    return account is not None and account.permission == "admin"
+    """Return whether an account, or a visitor (None), is an admin. An owner is one too."""
+    return _has_permission(account, "admin")
+
+
+def is_owner(account: Account | None) -> bool:
+    return _has_permission(account, "owner")
+
+
+def get_assignable_permissions(actor: Account | None, account: Account) -> tuple[Permission, ...]:
+    """Return the permissions that `actor` may give to an account: for an admin, those up to its
+    own. Return () if `actor` may not change or remove the account, i.e. is not an admin, or the
+    account has a permission above that of `actor`."""
+    if not is_admin(actor) or not _has_permission(actor, account.permission):
+        return ()
+    return PERMISSIONS[:PERMISSIONS.index(actor.permission) + 1]
 
 
 def can_see_class_scores(account: Account | None, is_split_private: bool) -> bool:
@@ -235,6 +279,18 @@ def get_account(connection: sqlite3.Connection, name: str) -> Account:
     return account
 
 
+def check_is_owner(connection: sqlite3.Connection, actor: str, refusal: str) -> None:
+    """
+    Args:
+        refusal: The message of the error.
+
+    Raises:
+        ValueError: If `actor` is not an owner, e.g. after another owner changed it.
+    """
+    if not is_owner(_find_account(connection, actor)):
+        raise ValueError(refusal)
+
+
 def get_account_changed_by_admin(connection: sqlite3.Connection, name: str, actor: str,
                                  refusal: str = "Only admins can change accounts.") -> Account:
     """Return the account that the admin `actor` changes.
@@ -255,14 +311,27 @@ def _has_accounts(connection: sqlite3.Connection) -> bool:
     return connection.execute("SELECT 1 FROM accounts").fetchone() is not None
 
 
-def _check_has_admin(connection: sqlite3.Connection) -> None:
+def _check_can_change_permission(connection: sqlite3.Connection, account: Account, actor: str,
+                                 permission: Permission | None) -> None:
+    """Check that the admin `actor` may give an account a permission, or remove it (None).
+
+    Raises:
+        ValueError: If not (see `get_assignable_permissions`).
+    """
+    assignable = get_assignable_permissions(get_account(connection, actor), account)
+    if not assignable or (permission is not None and permission not in assignable):
+        raise ValueError("Only owners can make an account an owner, or change or remove the"
+                         " account of an owner.")
+
+
+def _check_has_owner(connection: sqlite3.Connection) -> None:
     """
     Raises:
-        ValueError: If no account is an admin, so that the change in the transaction is rolled
+        ValueError: If no account is an owner, so that the change in the transaction is rolled
             back.
     """
-    if connection.execute("SELECT 1 FROM accounts WHERE permission = 'admin'").fetchone() is None:
-        raise ValueError("There must remain an admin. Make another account an admin first.")
+    if connection.execute("SELECT 1 FROM accounts WHERE permission = 'owner'").fetchone() is None:
+        raise ValueError("There must remain an owner. Make another account an owner first.")
 
 
 class AccountStore:
@@ -306,7 +375,7 @@ class AccountStore:
         return account if is_password_correct(password, account.password_hash) else None
 
     def register(self, name: str, password: str) -> Account:
-        """Add an account: an admin if it is the first one, otherwise one that can view.
+        """Add an account: an owner if it is the first one, otherwise one that can view.
 
         Raises:
             ValueError: See `check_account_name` and `check_new_password`, or if the name is
@@ -321,7 +390,7 @@ class AccountStore:
         with begin_write(self.database_path) as connection:
             _check_name_is_free(connection, name)  # Also if it was registered meanwhile.
             account = Account(name, password_hash,
-                              "view" if _has_accounts(connection) else "admin", get_utc_now())
+                              "view" if _has_accounts(connection) else "owner", get_utc_now())
             connection.execute(
                 "INSERT INTO accounts (name, password_hash, permission, registered_at)"
                 " VALUES (?, ?, ?, ?)",
@@ -340,16 +409,17 @@ class AccountStore:
 
         Raises:
             ValueError: If `permission` is not one of `PERMISSIONS`, `actor` is not an admin, or
-                no admin would remain.
+                not an owner if the account is or becomes one, or no owner would remain.
             NotFoundError: If there is no such account.
         """
         if permission not in PERMISSIONS:
             raise ValueError(f"The permission must be one of {PERMISSIONS}, got {permission!r}.")
         with begin_write(self.database_path) as connection:
             account = get_account_changed_by_admin(connection, name, actor)
+            _check_can_change_permission(connection, account, actor, permission)
             connection.execute("UPDATE accounts SET permission = ? WHERE name = ?",
                                (permission, account.name))
-            _check_has_admin(connection)
+            _check_has_owner(connection)
         return dc.replace(account, permission=permission)
 
     def remove_account(self, name: str, actor: str) -> Account:
@@ -362,11 +432,13 @@ class AccountStore:
             The removed account.
 
         Raises:
-            ValueError: If `actor` is not an admin, or no admin would remain.
+            ValueError: If `actor` is not an admin, or not an owner if the account is one, or no
+                owner would remain.
             NotFoundError: If there is no such account.
         """
         with begin_write(self.database_path) as connection:
             account = get_account_changed_by_admin(connection, name, actor)
+            _check_can_change_permission(connection, account, actor, None)
             connection.execute("DELETE FROM accounts WHERE name = ?", (account.name,))
-            _check_has_admin(connection)
+            _check_has_owner(connection)
         return account

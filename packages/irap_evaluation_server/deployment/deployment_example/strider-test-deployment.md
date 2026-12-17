@@ -8,7 +8,7 @@ A temporary public deployment of `irap_evaluation_server` at https://strider.zem
 - `~/data/irap-eval/server.toml`: the configuration. The data directory `~/data/irap-eval/data` is created at the first start.
 - `/mnt/sdb1/datasets/<dataset>`: the dataset directories, named after the datasets, with the images and the metadata. `~/data/datasets` has a symlink of the same name to each. The container mounts `/mnt/sdb1/datasets` itself, since the absolute links do not resolve inside it.
 - `/mnt/sdb1/datasets/IRAP_BIH_METADATA`: the original iRAP-BH metadata, kept for `seg_to_res/` (the input of the N-context filter), which `iRAP-BH` does not have.
-- `/mnt/sdb1/irap-eval/downloads`: the builds of the [dataset downloads](../../README.md#dataset-downloads), outside `/home/igrubisic` (mode 700), so that Caddy can read them.
+- `/mnt/sdb1/irap-eval/downloads`: the builds of the [dataset downloads](../../docs/deployment.md#dataset-downloads), outside `/home/igrubisic` (mode 700), so that Caddy can read them.
 
 ## Installation
 
@@ -112,3 +112,40 @@ The app reads the builds when it starts, so restart it after a build. At start, 
 
   A new version may migrate the databases. They are backed up next to them first, and the score cache may be created again, which rescores all files in a few minutes.
 - Shutdown: Ctrl-C in tmux, then `sudo systemctl stop caddy`.
+
+## Switching to the service with updates (not done yet, 2026-12-17)
+
+Replaces tmux and the images built on strider by the [service and the published releases](../../docs/deployment.md), with the same data directory. It needs a published release.
+
+1. Prepare the image and the files while the app runs:
+
+   ```bash
+   cd ~/projects/irap-tools && git pull
+   podman pull ghcr.io/ivan1248/irap-eval-server:latest
+   podman tag ghcr.io/ivan1248/irap-eval-server:latest localhost/irap-eval-server:current
+   mkdir -p ~/data/irap-eval/updates/requests ~/.config/containers/systemd ~/.config/systemd/user
+   cp ~/data/irap-eval/server.toml ~/data/irap-eval/server.toml.$(date +%F).backup
+   sed -i '0,/^downloads_dir/s//updates_dir = "updates"\n&/' ~/data/irap-eval/server.toml
+   cd packages/irap_evaluation_server/deployment/quadlet
+   sed -e 's#^Volume=/srv/datasets:#Volume=/mnt/sdb1/datasets:#' \
+       -e 's#^Volume=/srv/irap-eval/downloads:#Volume=/mnt/sdb1/irap-eval/downloads:#' \
+       irap-eval-server.container > ~/.config/containers/systemd/irap-eval-server.container
+   cp irap-eval-update.{service,path} irap-eval-update-check.{service,timer} ~/.config/systemd/user/
+   sudo loginctl enable-linger $USER
+   systemctl --user daemon-reload
+   ```
+
+2. Stop the app with Ctrl-C in tmux, copy the data, since this first start is not tested on a copy, and start the service:
+
+   ```bash
+   cp -a ~/data/irap-eval/data ~/data/irap-eval/data.$(date +%F).backup
+   systemctl --user start irap-eval-server
+   podman exec irap-eval-server irap-eval-server-check /irap-eval/server.toml
+   systemctl --user enable --now irap-eval-update.path irap-eval-update-check.timer
+   ```
+
+   The migration makes the account `Ivan`, the first admin, the owner.
+
+3. To go back, stop the service, restore the copy of the data and `server.toml`, and start the old image in tmux.
+
+Then the commands above change: `systemctl --user restart irap-eval-server` restarts the app, e.g. after a build of a download, and the builds use the image `localhost/irap-eval-server:current`.

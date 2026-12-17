@@ -5,6 +5,8 @@ build/
 dist/
 .pytest_cache/
 uv.lock
+# The dependencies of the container image of the evaluation server.
+!/packages/irap_evaluation_server/uv.lock
 
 input*
 output*

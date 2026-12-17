@@ -21,6 +21,7 @@ test = ["pytest", "openpyxl"]
 [project.scripts]
 irap-eval-server = "irap_evaluation_server.server:main"
 irap-eval-server-build-download = "irap_evaluation_server.build_download:main"
+irap-eval-server-check = "irap_evaluation_server.server_check:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

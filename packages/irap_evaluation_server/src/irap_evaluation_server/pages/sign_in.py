@@ -142,7 +142,7 @@ def register_sign_in_pages(sessions: AccountSessions) -> None:
         account = sessions.get_account()
         with create_page_frame(REGISTER_PAGE_PATH, account):
             _create_form_panel(
-                "Register", "Anyone can view the archive. The first account is an admin. Later"
+                "Register", "Anyone can view the archive. The first account is an owner. Later"
                             " accounts can view, until an admin gives them write permission to"
                             " change the archive.", account,
                 app.storage.user.pop(_REGISTRATION_ERROR_KEY, None),

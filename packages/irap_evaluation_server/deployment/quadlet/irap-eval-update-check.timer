@@ -1,0 +1,11 @@
+# Looks for a new release of the evaluation server every 30 minutes.
+# Install in ~/.config/systemd/user/.
+[Unit]
+Description=Regular checks for updates of the iRAP evaluation server
+
+[Timer]
+OnStartupSec=2min
+OnUnitActiveSec=30min
+
+[Install]
+WantedBy=timers.target
