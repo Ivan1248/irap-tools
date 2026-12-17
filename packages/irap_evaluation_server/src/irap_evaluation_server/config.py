@@ -17,7 +17,7 @@ Example::
     dataset_dir = "/data/iRAP-BH"
     download_levels = ["full"]
 
-Pages whose link names no dataset show the first one.
+The first dataset is the default one until admins choose another (`view_defaults`).
 """
 
 import dataclasses as dc

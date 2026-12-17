@@ -3,16 +3,12 @@
 import time
 import typing as T
 
-import irap_evaluation as ie
 import regex  # Unlike `re`, it has timeouts, so that a user's pattern cannot block the server.
 
 from ..datasets import EVALUATION_SET_NAMES, DatasetContext
+from ..view_defaults import ViewDefaults
 from .formatting import format_metric_name
 
-#: The evaluation set of a page whose link has no `set` parameter. A model that does not predict
-#: every segment of the full set, e.g. since it requires context frames, has no scores on it,
-#: and the pages show it only on the other sets.
-DEFAULT_EVALUATION_SET = ie.FULL_SET_NAME
 #: The longest time that a name filter may take over all names (`select_matching_names`).
 #: Plain filters take microseconds, while a catastrophic pattern, e.g. '^(\w|\w\w)*$', can take
 #: minutes.
@@ -20,51 +16,49 @@ NAME_FILTER_TIMEOUT_S = 0.1
 
 
 def parse_dataset(query: T.Mapping[str, str], dataset_contexts: T.Mapping[str, DatasetContext],
-                  default: str | None = None) -> str:
+                  defaults: ViewDefaults, default_candidates: T.Sequence[str] = ()) -> str:
     """Parse the `dataset` parameter.
 
     Args:
-        default: The dataset without the parameter, by default the first one.
+        default_candidates: The datasets that can be the default, or empty for all.
 
     Raises:
         ValueError: For an unknown dataset.
     """
-    dataset = query.get("dataset") or default or next(iter(dataset_contexts))
+    dataset = query.get("dataset") or defaults.select_dataset(
+        default_candidates or list(dataset_contexts))
     if dataset not in dataset_contexts:
         raise ValueError(f"Unknown dataset {dataset!r}. Datasets: {', '.join(dataset_contexts)}.")
     return dataset
 
 
-def select_default_split(split_names: T.Sequence[str]) -> str:
-    """Select the split that a page shows without the `split` parameter: the first that is not
-    "train", or the first if there is no other."""
-    return next((s for s in split_names if s != "train"), split_names[0])
-
-
 def parse_dataset_and_split(query: T.Mapping[str, str],
-                            dataset_contexts: T.Mapping[str, DatasetContext]) -> tuple[str, str]:
-    """Parse the `dataset` and `split` parameters of a page of any split. They default to the first
-    dataset and its default split (`select_default_split`).
+                            dataset_contexts: T.Mapping[str, DatasetContext],
+                            defaults: ViewDefaults) -> tuple[str, str]:
+    """Parse the `dataset` and `split` parameters of a page of any split.
 
     Raises:
         ValueError: For an unknown dataset or split.
     """
-    dataset = parse_dataset(query, dataset_contexts)
+    dataset = parse_dataset(query, dataset_contexts, defaults)
     context = dataset_contexts[dataset]
-    split = query.get("split") or select_default_split(context.split_names)
+    split = query.get("split") or defaults.select_split(context.split_names)
     if split not in context.split_names:
         raise ValueError(f"The dataset {dataset!r} has no split {split!r}. Its splits:"
                          f" {', '.join(context.split_names)}.")
     return dataset, split
 
 
-def parse_evaluation_set(query: T.Mapping[str, str]) -> str:
-    """Parse the `set` parameter, which defaults to `DEFAULT_EVALUATION_SET`.
+def parse_evaluation_set(query: T.Mapping[str, str], default: str) -> str:
+    """Parse the `set` parameter.
+
+    Args:
+        default: The set without the parameter (`ViewDefaults.evaluation_set`).
 
     Raises:
         ValueError: For an unknown evaluation set.
     """
-    evaluation_set = query.get("set") or DEFAULT_EVALUATION_SET
+    evaluation_set = query.get("set") or default
     if evaluation_set not in EVALUATION_SET_NAMES:
         raise ValueError(f"Unknown evaluation set {evaluation_set!r}. Evaluation sets:"
                          f" {', '.join(EVALUATION_SET_NAMES)}.")

@@ -1,4 +1,5 @@
-"""What the pages show, which admins choose: the main metric and the shown metrics
+"""What the pages show, which admins choose: the default dataset, split and evaluation set
+(`view_defaults.ViewDefaults`), and the main metric and the shown metrics
 (`method_ranking.ShownMetrics`).
 
 A metric is shown or hidden by default (`method_ranking.is_shown_by_default`). The database stores
@@ -13,18 +14,22 @@ the accounts.
 
 import logging
 import sqlite3
+import typing as T
 from pathlib import Path
+
+import irap_evaluation as ie
 
 from .accounts import AccountStore, is_admin
 from .database import Migration, begin_write, connect, initialize_schema
 from .method_ranking import DEFAULT_MAIN_METRIC, RANKING_METRIC_NAMES, ShownMetrics
+from .view_defaults import ViewDefaultName, ViewDefaults
 
 _logger = logging.getLogger(__name__)
 
 DATABASE_FILE_NAME = "display_settings.sqlite3"
 #: The version of the database schema (`PRAGMA user_version`). A database of an older version is
 #: migrated (`_MIGRATIONS`).
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 
 def _replace_hidden_metrics(connection: sqlite3.Connection) -> None:
@@ -51,15 +56,29 @@ def _add_main_metric(connection: sqlite3.Connection) -> None:
     connection.execute(_MAIN_METRIC_TABLE)
 
 
+_VIEW_DEFAULTS_TABLE = """
+CREATE TABLE view_defaults (
+    name TEXT PRIMARY KEY,  -- A `ViewDefaultName`.
+    value TEXT NOT NULL
+);
+"""
+
+
+def _add_view_defaults(connection: sqlite3.Connection) -> None:
+    """Migrate version 3 to 4: add the table of the chosen default view, empty for none."""
+    connection.execute(_VIEW_DEFAULTS_TABLE)
+
+
 #: Version v -> the migration from v to v + 1 (`database.initialize_schema`).
-_MIGRATIONS: dict[int, Migration] = {1: _replace_hidden_metrics, 2: _add_main_metric}
+_MIGRATIONS: dict[int, Migration] = {1: _replace_hidden_metrics, 2: _add_main_metric,
+                                     3: _add_view_defaults}
 
 _SCHEMA = f"""
 CREATE TABLE metric_choices (
     metric_name TEXT PRIMARY KEY,
     is_shown INTEGER NOT NULL CHECK (is_shown IN (0, 1))
 );
-{_MAIN_METRIC_TABLE}"""
+{_MAIN_METRIC_TABLE}{_VIEW_DEFAULTS_TABLE}"""
 
 
 def _read_metric_choices(connection: sqlite3.Connection) -> dict[str, bool]:
@@ -89,14 +108,60 @@ class DisplaySettingsStore:
             from those of its version (see `database.initialize_schema`).
     """
 
-    def __init__(self, data_dir: Path, accounts: AccountStore):
+    def __init__(self, data_dir: Path, accounts: AccountStore,
+                 dataset_to_splits: T.Mapping[str, T.Sequence[str]]):
         """Args:
             accounts: Whose admins can change the settings.
+            dataset_to_splits: The configured datasets and their splits, which can be defaults.
         """
         self.database_path = data_dir / DATABASE_FILE_NAME
         self.accounts = accounts
+        #: The values that each part of the default view can have. A split can be the default if
+        #: at least one dataset has it.
+        self.view_default_options: T.Mapping[ViewDefaultName, tuple[str, ...]] = {
+            "dataset": tuple(dataset_to_splits),
+            "split": tuple(dict.fromkeys(s for splits in dataset_to_splits.values()
+                                         for s in splits)),
+            "evaluation_set": ie.SHARED_EVALUATION_SET_NAMES}
         initialize_schema(self.database_path, _SCHEMA, SCHEMA_VERSION, "display settings",
                           _MIGRATIONS)
+
+    def _read_chosen_view_defaults(self) -> dict[str, str]:
+        """Return the stored choices of the default view, also those that are not in
+        `view_default_options`."""
+        with connect(self.database_path) as connection:
+            return {row["name"]: row["value"] for row in
+                    connection.execute("SELECT name, value FROM view_defaults")}
+
+    def get_view_defaults(self) -> ViewDefaults:
+        """Return the default view. A choice that is not in `view_default_options`, e.g. a dataset
+        that is no longer configured, is ignored."""
+        return ViewDefaults(**{n: v for n, v in self._read_chosen_view_defaults().items()
+                               if v in self.view_default_options[n]})
+
+    def set_view_default(self, name: ViewDefaultName, value: str | None, actor: str) -> None:
+        """Choose a part of the default view.
+
+        Args:
+            value: One of `view_default_options[name]`, or None to remove the choice, so that the
+                default of `ViewDefaults` applies.
+            actor: The name of the admin who chooses it.
+
+        Raises:
+            ValueError: If `actor` is not an admin, e.g. after another admin changed it, or for
+                another value.
+        """
+        if value is not None and value not in (options := self.view_default_options[name]):
+            raise ValueError(f"{value!r} cannot be the default {name.replace('_', ' ')}. Options:"
+                             f" {', '.join(options)}.")
+        with begin_write(self.database_path) as connection:
+            self._check_admin(actor)
+            if value is None:
+                connection.execute("DELETE FROM view_defaults WHERE name = ?", (name,))
+            else:
+                connection.execute("INSERT OR REPLACE INTO view_defaults (name, value)"
+                                   " VALUES (?, ?)", (name, value))
+        _logger.info("%s set the default %s to %s.", actor, name, value)
 
     def get_metric_choices(self) -> dict[str, bool]:
         """Return metric -> whether admins chose to show it, for the metrics that they chose
@@ -171,9 +236,14 @@ class DisplaySettingsStore:
         if not is_admin(self.accounts.find_account(actor)):
             raise ValueError("Only admins can change the display settings.")
 
-    def warn_about_unknown_metrics(self) -> None:
-        """Log a warning about a stored main metric or choices of metrics that are not in
-        `RANKING_METRIC_NAMES`, which have no effect, e.g. at the start of the server."""
+    def warn_about_ignored_choices(self) -> None:
+        """Log a warning about stored choices that have no effect, e.g. at the start of the server:
+        those of the default view that are not in `view_default_options`, and a main metric or
+        choices of metrics that are not in `RANKING_METRIC_NAMES`."""
+        for name, value in self._read_chosen_view_defaults().items():
+            if value not in self.view_default_options[name]:
+                _logger.warning("The default %s %s of the display settings %s is unknown, so it is"
+                                " ignored.", name, value, self.database_path)
         if unknown := sorted(set(self.get_metric_choices()) - set(RANKING_METRIC_NAMES)):
             _logger.warning("The display settings %s have choices of the unknown metrics [%s],"
                             " which are ignored.", self.database_path, ", ".join(unknown))

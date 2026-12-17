@@ -1,3 +1,4 @@
+import functools
 from pathlib import Path
 
 import irap_evaluation as ie
@@ -22,6 +23,7 @@ from irap_evaluation_server.pages.datasets import (
     _load_statistics,
     _parse_view,
 )
+from irap_evaluation_server.view_defaults import ViewDefaults
 
 
 def test_compute_evaluation_set_statistics():
@@ -92,7 +94,7 @@ def test_all_labeled_splits(two_split_contexts):
     summary = loaded.split_summaries[-1]
     assert (summary.split, summary.is_private) == (_ALL_LABELED_SPLIT, True)
     assert summary.num_listed == sum(s.num_listed for s in loaded.split_summaries[:-1])
-    view = _parse_view({"split": _ALL_LABELED_SPLIT}, two_split_contexts)
+    view = _parse_view({"split": _ALL_LABELED_SPLIT}, two_split_contexts, ViewDefaults())
     assert view.split == _ALL_LABELED_SPLIT
     assert _get_split_to_shows_classes(two_split_contexts[DATASET], "standard") == {
         SPLIT: True, OTHER_SPLIT: False, _ALL_LABELED_SPLIT: False}
@@ -108,15 +110,20 @@ def test_can_see_class_statistics():
 
 
 def test_parse_view(two_split_contexts):
-    view = _parse_view({}, two_split_contexts)
-    assert (view.dataset, view.evaluation_set) == (DATASET, ie.FULL_SET_NAME)
+    parse = functools.partial(_parse_view, dataset_contexts=two_split_contexts,
+                              defaults=ViewDefaults())
+    view = parse({})
+    assert (view.dataset, view.split, view.evaluation_set) == (DATASET, SPLIT, ie.FULL_SET_NAME)
+    view = _parse_view({}, two_split_contexts,
+                       ViewDefaults(split=OTHER_SPLIT, evaluation_set=ie.REFERENCE_SET_NAME))
+    assert (view.split, view.evaluation_set) == (OTHER_SPLIT, ie.REFERENCE_SET_NAME)
     with pytest.raises(ValueError, match="full set and the reference set"):
-        _parse_view({"set": ie.MODEL_COMPATIBLE_SET_NAME}, two_split_contexts)
+        parse({"set": ie.MODEL_COMPATIBLE_SET_NAME})
     with pytest.raises(ValueError, match="no labeled split"):
-        _parse_view({"split": "unknown"}, two_split_contexts)
-    assert _parse_view({"attr_view": "overview"}, two_split_contexts).attribute_view == "overview"
+        parse({"split": "unknown"})
+    assert parse({"attr_view": "overview"}).attribute_view == "overview"
     with pytest.raises(ValueError, match="Unknown view"):
-        _parse_view({"attr_view": "unknown"}, two_split_contexts)
+        parse({"attr_view": "unknown"})
 
 
 def test_class_statistics_of_a_hidden_split_are_not_in_the_tables(two_split_contexts):

@@ -4,7 +4,7 @@ Anyone can view the archive, also without an account. The permission of an accou
 (`Permission`) says what else it may do: 'view' nothing else, 'write' also change the archive,
 review labels (`label_reviews`) and see the action log, and 'admin' also download the per-class
 scores of the private splits (`datasets.DatasetContext.is_private_split`), change the
-permissions of the accounts and remove them, and choose the shown metrics (`display_settings`).
+permissions of the accounts and remove them, and change the display settings (`display_settings`).
 The first account to register is an admin, and later ones can view until an admin gives them
 more. There is always an admin.
 
@@ -42,7 +42,7 @@ PERMISSION_DESCRIPTIONS: T.Mapping[Permission, str] = {
              " log.",
     "admin": "Can also see the per-class scores of the private splits, e.g. test, download every"
              " offered dataset in full, grant downloads, change the permissions of the accounts"
-             " and remove them, and choose the shown metrics.",
+             " and remove them, and change the display settings.",
 }
 
 DATABASE_FILE_NAME = "accounts.sqlite3"

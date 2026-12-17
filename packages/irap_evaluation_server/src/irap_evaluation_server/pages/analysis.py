@@ -159,7 +159,7 @@ def register_analysis_page(dataset_contexts: T.Mapping[str, DatasetContext],
     Args:
         map_error: Why the map libraries are missing (`vendor_libraries.ensure_library_files`), or
             None if they are served.
-        display_settings: Whose main metric orders the models.
+        display_settings: Whose default view the page has, and whose main metric orders the models.
     """
     @app.get(SEGMENT_IMAGE_PATH)
     def get_segment_image(dataset: str, segment_id: str) -> Response:
@@ -194,7 +194,8 @@ def register_analysis_page(dataset_contexts: T.Mapping[str, DatasetContext],
     async def analysis_page(request: Request) -> None:
         with create_page_frame(ANALYSIS_PAGE_PATH, sessions.get_account(), fills_window=True):
             try:
-                view = AnalysisView.from_query(request.query_params, dataset_contexts)
+                view = AnalysisView.from_query(request.query_params, dataset_contexts,
+                                               display_settings.get_view_defaults())
             except ValueError as e:
                 with _create_side_panel_without_map():
                     show_view_error(str(e), ANALYSIS_PAGE_PATH)
@@ -378,7 +379,7 @@ async def _create_analysis(dataset_contexts: T.Mapping[str, DatasetContext],
             if offers_default_view and view.to_path(attribute_query) != default_path:
                 ui.link(f"Open the default view of {view.dataset}/{view.split}", default_path)
 
-    # The page is sent first, since reading the files takes tenths of a second (see the README).
+    # The page is sent first, since reading the files takes tenths of a second.
     await client.connected()
     loaded_split = await run.io_bound(_load_split, worker, context, view.split)
     if loaded_split is None:  # The server is stopping.

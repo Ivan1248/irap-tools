@@ -99,6 +99,7 @@ from ..method_scores import ScoredModel, compute_method_scores
 from ..model_listing import ModelSummary, group_submissions_by_split
 from ..scoring import remove_class_scores, set_report_training_data
 from ..scoring_worker import ScoringWorker
+from ..view_defaults import ViewDefaults
 
 
 def _make_attachment_header(file_name: str) -> str:
@@ -363,7 +364,8 @@ class _ModelPage:
     # Scores #######################################################################################
 
     def create_scores(self, split_query: str, attribute_query: T.Sequence[str],
-                      attribute_sort_query: str, shown_metrics: ShownMetrics) -> None:
+                      attribute_sort_query: str, shown_metrics: ShownMetrics,
+                      view_defaults: ViewDefaults) -> None:
         dataset = self.snapshot.model.dataset
         context = self.dataset_contexts.get(dataset)
         if context is None:
@@ -375,7 +377,7 @@ class _ModelPage:
 
         self.refreshes.append(create_split_scores_panel(
             self.worker, "model", split_query, attribute_query, attribute_sort_query,
-            context.metadata.splits,
+            view_defaults, context.metadata.splits,
             lambda: group_submissions_by_split([self.snapshot.summary], context.split_names),
             lambda split, attributes, attribute_sort: get_model_page_path(
                 self.model_id, split, attributes, attribute_sort),
@@ -602,6 +604,7 @@ def register_model_page(archive: ModelArchive,
             page.create_files()
             query = request.query_params
             page.create_scores(query.get("split", ""), query.getlist(ATTRIBUTE_PARAMETER),
-                               query.get(ATTRIBUTE_SORT_PARAMETER, ""), shown_metrics)
+                               query.get(ATTRIBUTE_SORT_PARAMETER, ""), shown_metrics,
+                               display_settings.get_view_defaults())
             page.create_coding_table_export()
             page.create_actions()

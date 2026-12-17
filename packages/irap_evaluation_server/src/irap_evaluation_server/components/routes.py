@@ -32,8 +32,8 @@ SIGN_IN_PAGE_PATH = "/sign-in"
 #: With the query parameter `next`.
 REGISTER_PAGE_PATH = "/register"
 ACCOUNTS_PAGE_PATH = "/accounts"
-#: Where admins choose the shown metrics (`display_settings`).
-SHOWN_METRICS_PAGE_PATH = "/shown-metrics"
+#: Where admins choose the default view and the shown metrics (`display_settings`).
+DISPLAY_SETTINGS_PAGE_PATH = "/display-settings"
 #: Endpoints of plain forms, with the form field `next`.
 SIGN_IN_ENDPOINT_PATH = "/api/sign-in"
 REGISTER_ENDPOINT_PATH = "/api/register"

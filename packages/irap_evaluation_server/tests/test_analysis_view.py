@@ -10,6 +10,7 @@ from synthetic_vietnam import DATASET, SPLIT
 from irap_evaluation_server.components.analysis_view import AnalysisView, resolve_view
 from irap_evaluation_server.components.attribute_filter import AttributeSubset
 from irap_evaluation_server.method_scores import get_model_evaluation_set
+from irap_evaluation_server.view_defaults import ViewDefaults
 
 
 @pytest.fixture
@@ -36,16 +37,20 @@ def test_path_and_query_round_trip(dataset_contexts, panel):
     path = view.to_path(["Lane width", "Curvature"])
     query = urllib.parse.parse_qs(urllib.parse.urlparse(path).query)
     assert query["attribute"] == ["Lane width", "Curvature"]
-    assert AnalysisView.from_query({k: v[0] for k, v in query.items()}, dataset_contexts) == view
+    parse = functools.partial(AnalysisView.from_query, dataset_contexts=dataset_contexts,
+                              defaults=ViewDefaults())
+    assert parse({k: v[0] for k, v in query.items()}) == view
     missed_view = dc.replace(view, cell=(1, None))
     query = urllib.parse.parse_qs(urllib.parse.urlparse(missed_view.to_path()).query)
-    assert (AnalysisView.from_query({k: v[0] for k, v in query.items()}, dataset_contexts)
-            == missed_view)
-    assert AnalysisView(DATASET, SPLIT).to_path() == f"/analysis?dataset={DATASET}&split={SPLIT}"
-    assert AnalysisView.from_query({}, dataset_contexts) == AnalysisView(DATASET, SPLIT)
-    assert AnalysisView(DATASET, SPLIT).evaluation_set == ie.FULL_SET_NAME
-    reference_view = AnalysisView(DATASET, SPLIT, ie.REFERENCE_SET_NAME)
-    assert reference_view.to_path().endswith("&set=reference")
+    assert parse({k: v[0] for k, v in query.items()}) == missed_view
+    default_view = AnalysisView(DATASET, SPLIT, ie.FULL_SET_NAME)
+    assert parse({}) == default_view
+    # The set is named also if it is the default, which admins can change.
+    assert default_view.to_path() == f"/analysis?dataset={DATASET}&split={SPLIT}&set=full"
+    # The private split cannot be the default of the page.
+    assert AnalysisView.from_query(
+        {}, dataset_contexts, ViewDefaults(split="test", evaluation_set=ie.REFERENCE_SET_NAME)
+    ) == AnalysisView(DATASET, SPLIT, ie.REFERENCE_SET_NAME)
     for query, message in [({"split": "test"}, "not a public labeled split"),
                            ({"set": "x"}, "Unknown evaluation set"),
                            ({"model": "x"}, "model number"), ({"cell": "1"}, "two indices"),
@@ -54,14 +59,14 @@ def test_path_and_query_round_trip(dataset_contexts, panel):
                            ({"disagree": "x"}, "'disagree' is 'any'"),
                            ({"reviewed": "x"}, "'reviewed' is 'shown'")]:
         with pytest.raises(ValueError, match=message):
-            AnalysisView.from_query(query, dataset_contexts)
+            parse(query)
 
 
 def test_resolve_view_refuses_what_is_not_in_the_models(models, dataset_contexts):
     a, b = models[0].submission.model.id, models[1].submission.model.id
     reference_set = dataset_contexts[DATASET].get_reference_set(SPLIT)
-    resolved = _resolve(AnalysisView(DATASET, SPLIT, model_id=a, compare_id=b, cell=(2, 3),
-                                     attribute_name="Lane width",
+    resolved = _resolve(AnalysisView(DATASET, SPLIT, ie.REFERENCE_SET_NAME, model_id=a,
+                                     compare_id=b, cell=(2, 3), attribute_name="Lane width",
                                      segment_id=reference_set.segment_ids[0]),
                         models, dataset_contexts)
     assert resolved.model_b is models[1]

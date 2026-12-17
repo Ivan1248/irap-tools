@@ -64,6 +64,7 @@ from ..model_listing import (
     summarize_models_by_method,
 )
 from ..scoring_worker import ScoringWorker
+from ..view_defaults import ViewDefaults
 
 
 @dc.dataclass(frozen=True)
@@ -286,10 +287,11 @@ class _MethodPage:
     # Scores #######################################################################################
 
     def create_scores(self, split_query: str, attribute_query: T.Sequence[str],
-                      attribute_sort_query: str, shown_metrics: ShownMetrics) -> None:
+                      attribute_sort_query: str, shown_metrics: ShownMetrics,
+                      view_defaults: ViewDefaults) -> None:
         create_split_scores_panel(
             self.worker, "method", split_query, attribute_query, attribute_sort_query,
-            self.context.metadata.splits,
+            view_defaults, self.context.metadata.splits,
             lambda: group_submissions_by_split(self.snapshot.group.models,
                                                self.context.split_names),
             lambda split, attributes, attribute_sort: get_method_page_path(
@@ -359,11 +361,11 @@ def register_method_page(archive: ModelArchive,
     @ui.page(METHOD_PAGE_PATH, title="Method · iRAP evaluation")
     def method_page(request: Request) -> None:
         account = sessions.get_account()
-        shown_metrics = display_settings.get_shown_metrics()
+        view_defaults = display_settings.get_view_defaults()
         query = request.query_params
         with create_page_frame(MODELS_PAGE_PATH, account):
             try:
-                dataset = parse_dataset(query, dataset_contexts)
+                dataset = parse_dataset(query, dataset_contexts, view_defaults)
                 snapshot = _MethodSnapshot.load(archive, dataset, query.get("method", ""),
                                                 can_write(account))
             except (ValueError, NotFoundError) as e:
@@ -374,5 +376,6 @@ def register_method_page(archive: ModelArchive,
             page.create_details()
             page.create_models()
             page.create_scores(query.get("split", ""), query.getlist(ATTRIBUTE_PARAMETER),
-                               query.get(ATTRIBUTE_SORT_PARAMETER, ""), shown_metrics)
+                               query.get(ATTRIBUTE_SORT_PARAMETER, ""),
+                               display_settings.get_shown_metrics(), view_defaults)
             page.create_actions()

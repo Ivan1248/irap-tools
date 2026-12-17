@@ -43,7 +43,6 @@ from ..components.score_tables import (
     make_per_attribute_table_html,
 )
 from ..components.view_queries import (
-    DEFAULT_EVALUATION_SET,
     make_view_options,
     parse_dataset_and_split,
     parse_evaluation_set,
@@ -63,6 +62,7 @@ from ..method_ranking import (
 )
 from ..method_scores import MethodScores, ScoredModel, find_common_evaluation_set
 from ..scoring_worker import ScoringWorker, SubmissionScorings
+from ..view_defaults import ViewDefaults
 
 #: Plural for the model-compatible sets, since each method is scored on its own.
 _EVALUATION_SET_LABELS = {**EVALUATION_SET_LABELS,
@@ -104,8 +104,7 @@ class _ScoresView:
             attributes: The attribute subset (`AttributeSubset.to_query`).
         """
         return make_query_path(SCORES_PAGE_PATH, {
-            "dataset": self.dataset, "split": self.split,
-            "set": "" if self.evaluation_set == DEFAULT_EVALUATION_SET else self.evaluation_set,
+            "dataset": self.dataset, "split": self.split, "set": self.evaluation_set,
             "sort": "" if self.sort_metric == self.main_metric else self.sort_metric,
             "metric": self.metric_name, "methods": self.method_pattern,
             "ref": self.reference_method, "trained": "1" if self.shows_trained_methods else "",
@@ -113,7 +112,7 @@ class _ScoresView:
 
 
 def _parse_view(query: T.Mapping[str, str], dataset_contexts: T.Mapping[str, DatasetContext],
-                shown_metrics: ShownMetrics) -> _ScoresView:
+                shown_metrics: ShownMetrics, defaults: ViewDefaults) -> _ScoresView:
     """Parse the view from the query parameters of `_ScoresView.to_path`. The page checks the
     method pattern and the reference method against the scored models, and the per-attribute
     table ignores an attribute sort by a column that it lacks.
@@ -122,8 +121,8 @@ def _parse_view(query: T.Mapping[str, str], dataset_contexts: T.Mapping[str, Dat
         ValueError: For an unknown dataset, split or evaluation set, a metric that is unknown or
             hidden, or a reference method on the model-compatible sets.
     """
-    dataset, split = parse_dataset_and_split(query, dataset_contexts)
-    evaluation_set = parse_evaluation_set(query)
+    dataset, split = parse_dataset_and_split(query, dataset_contexts, defaults)
+    evaluation_set = parse_evaluation_set(query, defaults.evaluation_set)
     sort_metric = query.get("sort") or shown_metrics.main_name
     if sort_metric not in shown_metrics.aggregate_names:
         raise ValueError(f"Unknown or hidden sort metric {sort_metric!r}. Metrics:"
@@ -150,7 +149,8 @@ def register_scores_page(dataset_contexts: T.Mapping[str, DatasetContext],
         account = sessions.get_account()
         with create_page_frame(SCORES_PAGE_PATH, account):
             try:
-                view = _parse_view(request.query_params, dataset_contexts, shown_metrics)
+                view = _parse_view(request.query_params, dataset_contexts, shown_metrics,
+                                   display_settings.get_view_defaults())
             except ValueError as e:
                 show_view_error(str(e), SCORES_PAGE_PATH)
                 return
@@ -431,9 +431,9 @@ async def _create_scores(dataset_contexts: T.Mapping[str, DatasetContext], worke
     initial_scorings = await run.io_bound(_load_split_scorings, worker, view)
     if initial_scorings is None:  # The server is stopping.
         return
-    shows_set_select = (view.evaluation_set != DEFAULT_EVALUATION_SET
-                        or bool(initial_scorings.scorings.group_scored_models_by_set().keys()
-                                - {DEFAULT_EVALUATION_SET}))
+    # Not if the shown set is the only one with scores.
+    shows_set_select = bool(initial_scorings.scorings.group_scored_models_by_set().keys()
+                            - {view.evaluation_set})
     if shows_set_select:
         # The sets are computed on the first use of the split, so not in the event loop.
         set_to_num_segments = await run.io_bound(context.count_shared_evaluation_set_segments,

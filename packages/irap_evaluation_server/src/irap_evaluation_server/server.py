@@ -90,12 +90,12 @@ def main(argv: list[str] | None = None) -> None:
     from .pages.action_log import register_action_log_page
     from .pages.analysis import register_analysis_page
     from .pages.datasets import register_datasets_page
+    from .pages.display_settings import register_display_settings_page
     from .pages.method import register_method_page
     from .pages.methodology import register_methodology_page
     from .pages.model import register_model_page
     from .pages.models import register_models_pages
     from .pages.scores import register_scores_page
-    from .pages.shown_metrics import register_shown_metrics_page
     from .pages.sign_in import register_sign_in_pages
 
     vendor_dir = config.data_dir / "vendor"
@@ -124,8 +124,9 @@ def main(argv: list[str] | None = None) -> None:
     if not accounts.has_accounts():
         print(f"There are no accounts yet. The first to register at {REGISTER_PAGE_PATH} becomes"
               f" the admin.")
-    display_settings = DisplaySettingsStore(config.data_dir, accounts)
-    display_settings.warn_about_unknown_metrics()
+    display_settings = DisplaySettingsStore(
+        config.data_dir, accounts, {n: c.split_names for n, c in dataset_contexts.items()})
+    display_settings.warn_about_ignored_choices()
     sessions = AccountSessions(accounts)
     # The session cookie is also sent with the requests of pages on other hosts of the domain.
     app.add_middleware(SameOriginMiddleware)
@@ -136,12 +137,12 @@ def main(argv: list[str] | None = None) -> None:
         if (problem := catalog.describe_problem(dataset)) is not None:
             print(f"The download of {dataset} is not served: {problem}")
     register_datasets_page(dataset_contexts, catalog, download_access, sessions,
-                           config.is_served_over_https)
+                           display_settings, config.is_served_over_https)
     register_sign_in_pages(sessions)
     register_accounts_page(sessions, download_access,
                            {n: c.config.download_levels for n, c in dataset_contexts.items()
                             if c.config.download_levels})
-    register_shown_metrics_page(display_settings, sessions)
+    register_display_settings_page(display_settings, sessions)
     register_scores_page(dataset_contexts, scoring_worker, sessions, display_settings)
     register_analysis_page(dataset_contexts, scoring_worker,
                            AlignedPredictionsCache(archive, scoring_worker.settings),

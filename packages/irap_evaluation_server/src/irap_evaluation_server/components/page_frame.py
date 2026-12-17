@@ -16,10 +16,10 @@ from .routes import (
     ACTION_LOG_PAGE_PATH,
     ANALYSIS_PAGE_PATH,
     DATASETS_PAGE_PATH,
+    DISPLAY_SETTINGS_PAGE_PATH,
     METHODOLOGY_PAGE_PATH,
     MODELS_PAGE_PATH,
     SCORES_PAGE_PATH,
-    SHOWN_METRICS_PAGE_PATH,
     SIGN_OUT_ENDPOINT_PATH,
     get_register_page_path,
     get_sign_in_page_path,
@@ -30,7 +30,7 @@ NAVIGATION_PAGES = (("Scores", SCORES_PAGE_PATH), ("Analysis", ANALYSIS_PAGE_PAT
                     ("Models", MODELS_PAGE_PATH), ("Datasets", DATASETS_PAGE_PATH),
                     ("Methodology", METHODOLOGY_PAGE_PATH))
 #: (Title, path) of the pages in the Admin menu of the navigation, which only admins see.
-ADMIN_PAGES = (("Accounts", ACCOUNTS_PAGE_PATH), ("Shown metrics", SHOWN_METRICS_PAGE_PATH))
+ADMIN_PAGES = (("Accounts", ACCOUNTS_PAGE_PATH), ("Display settings", DISPLAY_SETTINGS_PAGE_PATH))
 
 #: The repository of the server's source code, which the footer links to.
 REPOSITORY_URL = "https://github.com/Ivan1248/irap-tools"

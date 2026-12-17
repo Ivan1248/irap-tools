@@ -10,6 +10,7 @@ from ..archive import Submission
 from ..method_ranking import collect_scored_attributes
 from ..method_scores import ScoredModel
 from ..scoring_worker import ScoringWorker, SubmissionScorings
+from ..view_defaults import ViewDefaults
 from .attribute_filter import AttributeFilter, AttributeSubset
 from .formatting import make_split_options
 from .latest_updates import LatestUpdates
@@ -44,7 +45,7 @@ class ShownSplitScores:
 
 def create_split_scores_panel(
         worker: ScoringWorker, owner_noun: str, split_query: str,
-        attribute_query: T.Sequence[str], attribute_sort_query: str,
+        attribute_query: T.Sequence[str], attribute_sort_query: str, view_defaults: ViewDefaults,
         split_to_segment_ids: T.Mapping[str, T.Sequence[str]],
         group_submissions_by_split: T.Callable[[], T.Mapping[str, T.Sequence[Submission]]],
         make_path: T.Callable[[str, T.Sequence[str], str], str],
@@ -60,9 +61,10 @@ def create_split_scores_panel(
 
     Args:
         owner_noun: What has the files, e.g. 'model', for the messages.
-        split_query: The split of the URL, '' for the first one.
+        split_query: The split of the URL, '' for the default one of those with files.
         attribute_sort_query: The order of the attribute rows of the URL, '' for that of the
             attribute subset.
+        view_defaults: Selects the default split.
         split_to_segment_ids: The segments of each split of the dataset
             (`irap_data.metadata.IRAPMetadata.splits`), whose numbers the select shows.
         group_submissions_by_split: Gets split -> its files, in the order of the select.
@@ -108,7 +110,7 @@ def create_split_scores_panel(
         if state["split"] not in split_to_submissions:
             if state["split"]:
                 split_error = f"The {owner_noun} has no file of the split {state['split']!r}."
-            state["split"] = next(iter(split_to_submissions))
+            state["split"] = view_defaults.select_split(list(split_to_submissions))
         split = state["split"]
         scorings = await run.io_bound(worker.load_scorings, split_to_submissions[split])
         if scorings is None or not is_latest():

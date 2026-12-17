@@ -8,14 +8,10 @@ import irap_evaluation as ie
 
 from ..datasets import DatasetContext
 from ..method_scores import ScoredModel
+from ..view_defaults import ViewDefaults
 from .attribute_filter import AttributeSubset
 from .routes import ANALYSIS_PAGE_PATH, ATTRIBUTE_PARAMETER, make_query_path
-from .view_queries import (
-    DEFAULT_EVALUATION_SET,
-    parse_dataset,
-    parse_evaluation_set,
-    select_default_split,
-)
+from .view_queries import parse_dataset, parse_evaluation_set
 
 
 #: The panels of the Analysis page, of which one is shown: its key in the URL -> its title.
@@ -53,7 +49,7 @@ class AnalysisView:
 
     dataset: str
     split: str
-    evaluation_set: str = DEFAULT_EVALUATION_SET
+    evaluation_set: str
     model_id: int | None = None
     compare_id: int | None = None
     attribute_name: str = ""
@@ -65,14 +61,13 @@ class AnalysisView:
     is_reviewed_label_hidden: bool = True
 
     def to_path(self, attributes: T.Sequence[str] = ()) -> str:
-        """Make the URL path of the view, without its default values.
+        """Make the URL path of the view, without the values that are the defaults of the fields.
 
         Args:
             attributes: The attribute subset (`AttributeSubset.to_query`).
         """
         return make_query_path(ANALYSIS_PAGE_PATH, {
-            "dataset": self.dataset, "split": self.split,
-            "set": "" if self.evaluation_set == DEFAULT_EVALUATION_SET else self.evaluation_set,
+            "dataset": self.dataset, "split": self.split, "set": self.evaluation_set,
             "model": "" if self.model_id is None else str(self.model_id),
             "compare": "" if self.compare_id is None else str(self.compare_id),
             "attr": self.attribute_name,
@@ -86,29 +81,32 @@ class AnalysisView:
 
     @classmethod
     def from_query(cls, query: T.Mapping[str, str],
-                   dataset_contexts: T.Mapping[str, DatasetContext]) -> T.Self:
-        """Parse the query parameters of `to_path`, and fill in the default dataset and split
-        (`view_queries.select_default_split` of the public labeled splits).
+                   dataset_contexts: T.Mapping[str, DatasetContext],
+                   defaults: ViewDefaults) -> T.Self:
+        """Parse the query parameters of `to_path`, and fill in the default dataset, split and
+        evaluation set. The default dataset is among those with public labeled splits, if there
+        are any, and the default split is among these splits.
 
         Raises:
             ValueError: For an unknown dataset, evaluation set or panel, a dataset without
                 public labeled splits, a split that is not a public labeled split, or a malformed
                 model number, cell or choice of the labeling errors.
         """
-        dataset = parse_dataset(query, dataset_contexts,
-                                default=next(iter(list_analysis_datasets(dataset_contexts)), None))
+        dataset = parse_dataset(query, dataset_contexts, defaults,
+                                list_analysis_datasets(dataset_contexts))
         public_labeled_splits = dataset_contexts[dataset].public_labeled_splits
         if not public_labeled_splits:
             raise ValueError(f"The dataset {dataset!r} has no public labeled split"
                              f" (private_splits in the server configuration).")
-        split = query.get("split") or select_default_split(public_labeled_splits)
+        split = query.get("split") or defaults.select_split(public_labeled_splits)
         if split not in public_labeled_splits:
             raise ValueError(f"{split!r} is not a public labeled split of {dataset!r}. Its public"
                              f" labeled splits: {', '.join(public_labeled_splits)}.")
         panel = query.get("panel") or DEFAULT_ANALYSIS_PANEL
         if panel not in ANALYSIS_PANELS:
             raise ValueError(f"Unknown panel {panel!r}. Panels: {', '.join(ANALYSIS_PANELS)}.")
-        return cls(dataset=dataset, split=split, evaluation_set=parse_evaluation_set(query),
+        return cls(dataset=dataset, split=split,
+                   evaluation_set=parse_evaluation_set(query, defaults.evaluation_set),
                    model_id=_parse_model_id(query.get("model", ""), "model"),
                    compare_id=_parse_model_id(query.get("compare", ""), "compared model"),
                    attribute_name=query.get("attr", ""), cell=parse_cell(query.get("cell", "")),

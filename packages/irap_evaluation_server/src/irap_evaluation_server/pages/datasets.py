@@ -50,26 +50,23 @@ from ..components.routes import (
 )
 from ..components.row_sorting import SORT_CLICK_JS_HANDLER
 from ..components.selectable_rows import create_selectable_rows
-from ..components.view_queries import (
-    DEFAULT_EVALUATION_SET,
-    parse_dataset,
-    parse_evaluation_set,
-    select_default_split,
-)
+from ..components.view_queries import parse_dataset, parse_evaluation_set
 from ..config import DownloadLevel
 from ..dataset_statistics import EvaluationSetStatistics
 from ..datasets import DatasetContext
+from ..display_settings import DisplaySettingsStore
 from ..download_access import TOKEN_LIFETIME, DownloadAccessStore, can_see_class_statistics
 from ..download_builds import DownloadManifest, format_size
 from ..download_catalog import DOWNLOADS_URL_PREFIX, DownloadCatalog, DownloadRefusal, check_level
 from ..methodology import EVALUATION_SETS_SECTION
+from ..view_defaults import ViewDefaults
 
 _BEARER_PREFIX = "Bearer "
 #: The evaluation sets that the statistics can describe, the shared sets, with their display
-#: names, in the order of the select: the default first.
+#: names, in the order of the select: the full set first.
 _STATISTICS_SET_OPTIONS = {
     n: EVALUATION_SET_LABELS[n]
-    for n in sorted(ie.SHARED_EVALUATION_SET_NAMES, key=lambda n: n != DEFAULT_EVALUATION_SET)}
+    for n in sorted(ie.SHARED_EVALUATION_SET_NAMES, key=lambda n: n != ie.FULL_SET_NAME)}
 #: The content of a table while the statistics are loaded.
 _LOADING_HTML = '<span class="muted">Loading the statistics…</span>'
 #: The split of the statistics of all labeled splits together, if a dataset has several.
@@ -150,9 +147,7 @@ class _DatasetsView:
 
     def to_path(self) -> str:
         return get_datasets_page_path(
-            self.dataset, self.split,
-            "" if self.evaluation_set == DEFAULT_EVALUATION_SET else self.evaluation_set,
-            self.attribute, self.attribute_sort,
+            self.dataset, self.split, self.evaluation_set, self.attribute, self.attribute_sort,
             "" if self.attribute_view == _DEFAULT_ATTRIBUTE_VIEW else self.attribute_view)
 
 
@@ -174,7 +169,8 @@ def _has_private_split(context: DatasetContext, splits: T.Iterable[str]) -> bool
 
 
 def _parse_view(query: T.Mapping[str, str],
-                dataset_contexts: T.Mapping[str, DatasetContext]) -> _DatasetsView:
+                dataset_contexts: T.Mapping[str, DatasetContext],
+                defaults: ViewDefaults) -> _DatasetsView:
     """Parse the view from the query parameters of `_DatasetsView.to_path`. The page checks the
     attribute against the statistics.
 
@@ -182,15 +178,15 @@ def _parse_view(query: T.Mapping[str, str],
         ValueError: For an unknown dataset, a split that is unknown or has no labels, an
             evaluation set that is unknown or not shared, or an unknown view of the attributes.
     """
-    dataset = parse_dataset(query, dataset_contexts)
+    dataset = parse_dataset(query, dataset_contexts, defaults)
     context = dataset_contexts[dataset]
     if not context.labeled_splits:
         raise ValueError(f"The dataset {dataset!r} has no labeled split.")
-    split = query.get("split") or select_default_split(context.labeled_splits)
+    split = query.get("split") or defaults.select_split(context.labeled_splits)
     if split not in (splits := _get_split_members(context)):
         raise ValueError(f"The dataset {dataset!r} has no labeled split {split!r}. Its labeled"
                          f" splits: {', '.join(splits)}.")
-    evaluation_set = parse_evaluation_set(query)
+    evaluation_set = parse_evaluation_set(query, defaults.evaluation_set)
     if evaluation_set not in _STATISTICS_SET_OPTIONS:
         raise ValueError("The statistics are of the full set and the reference set only.")
     attribute_view = query.get("attr_view") or _DEFAULT_ATTRIBUTE_VIEW
@@ -574,11 +570,13 @@ def _create_log_panels(access: DownloadAccessStore) -> None:
 
 def register_datasets_page(dataset_contexts: T.Mapping[str, DatasetContext],
                            catalog: DownloadCatalog | None, access: DownloadAccessStore,
-                           sessions: AccountSessions, is_served_over_https: bool) -> None:
+                           sessions: AccountSessions, display_settings: DisplaySettingsStore,
+                           is_served_over_https: bool) -> None:
     """Register the Datasets page and, with a catalog, the endpoint of Caddy.
 
     Args:
         catalog: The builds, or None if the server has no `downloads_dir`.
+        display_settings: Whose default view the page has.
         is_served_over_https: `config.ServerConfig.is_served_over_https`, for the URL list.
     """
     if catalog is not None:
@@ -589,7 +587,8 @@ def register_datasets_page(dataset_contexts: T.Mapping[str, DatasetContext],
         account = sessions.get_account()
         with create_page_frame(DATASETS_PAGE_PATH, account):
             try:
-                view = _parse_view(request.query_params, dataset_contexts)
+                view = _parse_view(request.query_params, dataset_contexts,
+                                   display_settings.get_view_defaults())
             except ValueError as e:
                 show_view_error(str(e), DATASETS_PAGE_PATH)
                 return
