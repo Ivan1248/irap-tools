@@ -299,7 +299,8 @@ def test_review_curves_of_the_class_sets_with_classes_that_are_only_predicted():
     assert np.isnan(compute_manual_review_proportion(all_classes, 0.9))
     names = [MANUAL_REVIEW_PROPORTION_METRIC, f"{MANUAL_REVIEW_PROPORTION_METRIC}_lp"]
     metrics = compute_classification_metrics(statistics, names)
-    assert [metrics[n] for n in names] == pytest.approx(
+    np.testing.assert_allclose(
+        [metrics[n] for n in names],
         [compute_manual_review_proportion(c, 0.9) for c in (labeled, labeled_or_predicted)])
     assert metrics[names[0]] < metrics[names[1]]
 

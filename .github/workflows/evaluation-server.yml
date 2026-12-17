@@ -56,9 +56,12 @@ jobs:
           uv venv
           uv pip install --torch-backend cpu --editable "$PACKAGE_DIR[test,torch]"
           uv run --no-project python -m pytest "$PACKAGE_DIR/tests"
-      - name: Run the tests
+      # So that the tested versions are those of the image, and a new one does not block a release.
+      - name: Run the tests with the locked packages of the server
         if: matrix.package != 'irap_data'
-        run: uv run --project "$PACKAGE_DIR" --extra test python -m pytest "$PACKAGE_DIR/tests"
+        run: >
+          uv run --project "$SERVER_DIR" --locked --extra test
+          python -m pytest "$PACKAGE_DIR/tests"
 
   image:
     runs-on: ubuntu-latest
