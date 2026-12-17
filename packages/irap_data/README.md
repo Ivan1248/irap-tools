@@ -90,6 +90,31 @@ ds = InferenceImageDataset.from_folder(
   - The labeled segments are those of the split with road data, an image and a road sequence, so the subset depends neither on the attributes nor on the context window.
   - The other splits are whole. The context frames are not restricted, so a kept segment has the context window of the whole split. `info` describes the subset, e.g. its `segment_ids`, `attr_to_num_labeled` and the class counts of `compute_class_occurrence_counts(info)`.
 
+### Cross-validation folds
+
+`irap_data.folds` divides the roads of all labeled splits into cross-validation folds, without changing `splits.json`:
+
+```python
+from irap_data import add_fold_splits, load_irap_metadata, make_folds, make_vietnam_data, write_folds
+
+metadata = load_irap_metadata("/data/iRAP-Vietnam-2026-12-13")
+folds = make_folds(metadata, "geo10", num_folds=10, max_linking_distance_m=2700)
+folds_path = write_folds(folds, "folds")  # folds/geo10.json
+
+fold_3 = make_vietnam_data(dataset_name="iRAP-Vietnam-2026-12-13", folds_path=folds_path, fold_index=3)
+fold_3["test"].info.split  # "geo10-3-test"
+add_fold_splits(metadata, folds).splits["geo10-test"]  # the test segments of all folds
+```
+
+- **Groups.** Roads with segments at most `max_linking_distance_m` apart are in one group, also through other roads (`group_roads_by_distance`), so that nearby roads, e.g. two directions of one road, are in the same fold. With `None`, each road is a group. The groups are assigned to folds of similar numbers of labeled segments (`assign_groups_to_folds`).
+- **Roles.** Fold k has its roads in the test split, those of fold k + 1 (modulo the number of folds) in the validation split, and the others in the training split.
+- **Without validation.** With `fold_has_val_split=False`, `make_vietnam_data` trains on the roads of the validation split too (the split `geo10-3-trainval`), and there is no `val`. This is for training whose loss and checkpoint do not depend on validation results.
+- **Split names.** The splits of a fold have their own names, so that a split name stands for the same segments everywhere, e.g. in prediction files. The keys of the datasets are still `train`, `val` and `test`.
+- **Unlabeled segments** are in the unlabeled split of their road, e.g. `unlabeled_geo10-3-train`. Those on roads without labels are in no fold.
+- **The file** assigns road sequences, so it is of one metadata build. Folds whose roads are not the labeled roads of the metadata are an error.
+
+`irap_evaluation.join_fold_predictions` joins the predictions of the folds for scoring.
+
 ### Conventions
 
 - Targets use `-1` (`irap_data.metadata.IGNORE_LABEL_INDEX`) for a missing label, as `torch.nn.CrossEntropyLoss(ignore_index=-1)` expects.

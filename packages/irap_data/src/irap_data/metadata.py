@@ -1040,16 +1040,23 @@ SubsetUnit = T.Literal["segment", "road"]
 SUBSET_UNITS: tuple[str, ...] = T.get_args(SubsetUnit)
 
 
+def group_segments_by_road(segment_ids: T.Iterable[str],
+                           segment_road_ids: T.Iterable[str]) -> dict[str, list[str]]:
+    """Group segments by the road of each, in the order of `segment_ids`."""
+    road_id_to_segment_ids: dict[str, list[str]] = {}
+    for sid, road_id in zip(segment_ids, segment_road_ids, strict=True):
+        road_id_to_segment_ids.setdefault(road_id, []).append(sid)
+    return road_id_to_segment_ids
+
+
 def _group_into_subset_units(segment_ids: T.Sequence[str], segment_road_ids: T.Sequence[str],
                              unit: SubsetUnit) -> list[tuple[str, ...]]:
     """Return the units of `select_segment_subset`, sorted, so that their order does not depend on
     the order of the segments."""
     if unit == "segment":
         return [(sid,) for sid in sorted(segment_ids)]
-    road_to_segment_ids: dict[str, list[str]] = {}
-    for sid, road_id in zip(segment_ids, segment_road_ids, strict=True):
-        road_to_segment_ids.setdefault(road_id, []).append(sid)
-    return [tuple(sorted(road_to_segment_ids[r])) for r in sorted(road_to_segment_ids)]
+    road_id_to_segment_ids = group_segments_by_road(segment_ids, segment_road_ids)
+    return [tuple(sorted(road_id_to_segment_ids[r])) for r in sorted(road_id_to_segment_ids)]
 
 
 def _take_shortest_prefix(ordered_units: T.Iterable[T.Sequence[str]],

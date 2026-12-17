@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Cross-validation folds of groups of nearby roads: `make_folds` and `make_irap_data(folds_path=..., fold_index=...)`.
+
 ## 0.12.0 (2026-12-16)
 
 ### Added

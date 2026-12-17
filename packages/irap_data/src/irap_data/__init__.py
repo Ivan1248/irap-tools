@@ -1,6 +1,6 @@
 """iRAP road-attribute datasets.
 
-The metadata API (`attrs`, `context_window`, `metadata`, `lazy_dict`) needs only numpy. The
+The metadata API (`attrs`, `context_window`, `metadata`, `folds`, `lazy_dict`) needs only numpy. The
 dataset classes and image utilities need the `torch` extra and are imported on first access, so
 that importing `irap_data` does not import torch. `reports` computes the dataset statistics and
 writes their report, and `tools` holds the command-line tools and the dataset viewer. The library
@@ -17,6 +17,18 @@ from .attrs import (
     map_attr_names_to_indices,
 )
 from .context_window import ContextWindow
+from .folds import (
+    FOLD_SPLIT_TO_ROLES,
+    CrossValidationFolds,
+    FoldRole,
+    FoldSplit,
+    add_fold_splits,
+    assign_groups_to_folds,
+    group_roads_by_distance,
+    load_folds,
+    make_folds,
+    write_folds,
+)
 from .lazy_dict import Lazy, LazyDict
 from .metadata import (
     BH_DATASET_NAME,
@@ -86,7 +98,7 @@ _TORCH_NAME_TO_MODULE = {
 
 # `from irap_data import *` imports the torch names too, and so needs the `torch` extra.
 __all__ = [name for name in globals() if not name.startswith("_")
-           and name not in ("importlib", "T", "attrs", "context_window", "lazy_dict",
+           and name not in ("importlib", "T", "attrs", "context_window", "folds", "lazy_dict",
                             "metadata")]
 __all__ += list(_TORCH_NAME_TO_MODULE)
 

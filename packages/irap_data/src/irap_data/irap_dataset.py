@@ -9,6 +9,7 @@ import torch
 
 from .context_window import ContextWindow
 from .dataset import Dataset, SubDataset
+from .folds import add_fold_splits, load_folds
 from .lazy_dict import LazyDict
 from .image_utils import (
     DEFAULT_FIT_MODE,
@@ -244,8 +245,12 @@ def make_irap_data(
     train_subset_unit: SubsetUnit | None = None,
     train_subset_seed: int | None = None,
     train_subset_fraction: float | None = None,
+    folds_path: str | Path | None = None,
+    fold_index: int | None = None,
+    fold_has_val_split: bool = True,
 ):
-    """Build iRAP datasets for all splits in a dataset metadata directory.
+    """Build iRAP datasets for all splits in a dataset metadata directory, or for the splits of a
+    cross-validation fold.
 
     Discovers splits from `splits.json` in `metadata_dir` and constructs an
     `IRAPDataset` instance for each split.
@@ -285,31 +290,53 @@ def make_irap_data(
         train_subset_seed: The seed of the order of the units of the subset. The subsets of one
             seed and unit are nested.
         train_subset_fraction: The fraction of the labeled training segments in the subset.
+        folds_path: A file of cross-validation folds (`folds.load_folds`), to use the splits of
+            one of them instead of those of `splits.json`, or None.
+        fold_index: The fold of `folds_path`.
+        fold_has_val_split: Whether the fold has a validation split. If False, its roads are in
+            the training split too, for training that needs no validation, and there is no 'val'.
 
     The arguments of the subset have no defaults, so that they are part of every call that
-    makes one, e.g. of experiment names: a subset needs all three.
+    makes one, e.g. of experiment names: a subset needs all three. Likewise, a fold needs both
+    `folds_path` and `fold_index`.
 
     Returns:
-        LazyDict mapping split names to `IRAPDataset` instances.
+        LazyDict mapping split names to `IRAPDataset` instances. For a fold, the keys are 'train',
+        'val' and 'test', with the unlabeled splits if there are any, while `info["split"]` is the
+        name of the split of the fold (`folds.CrossValidationFolds.get_split_name`).
 
     Raises:
         KeyError: If an attribute of `attributes` is not in `attribute_metadata.json`.
-        ValueError: If only some of the arguments of a subset are given, or see
-            `select_split_subset`.
+        ValueError: If only some of the arguments of a subset or of a fold are given,
+            `fold_has_val_split` is False without a fold, or see `select_split_subset` and
+            `folds.add_fold_splits`.
     """
     subset_arguments = (train_subset_unit, train_subset_seed, train_subset_fraction)
     if len({v is None for v in subset_arguments}) > 1:
         raise ValueError(f"A training subset needs train_subset_unit, train_subset_seed and"
                          f" train_subset_fraction, got {subset_arguments}.")
+    if (folds_path is None) != (fold_index is None):
+        raise ValueError(f"A fold needs folds_path and fold_index, got {folds_path!r} and"
+                         f" {fold_index!r}.")
+    if folds_path is None and not fold_has_val_split:
+        raise ValueError("fold_has_val_split=False needs a fold (folds_path and fold_index).")
     dataset_dir = Path(dataset_dir)
     metadata = load_irap_metadata(metadata_dir)
+    if folds_path is None:
+        # Unlabeled subsets (`unlabeled_train`, `unlabeled_val`, ...) appear only when the prep
+        # pipeline wrote them. Iterating the file rather than a hardcoded tuple makes those splits
+        # available transparently.
+        key_to_split = {split: split for split in metadata.splits}
+    else:
+        folds = load_folds(folds_path)
+        metadata = add_fold_splits(metadata, folds)
+        key_to_split = {
+            key: split for key, split
+            in folds.get_dataset_key_to_split(fold_index, fold_has_val_split).items()
+            if split in metadata.splits}  # There are no empty unlabeled splits.
     train_segment_id_subset = None if train_subset_unit is None else select_split_subset(
-        metadata, TRAINING_SPLIT, train_subset_unit, train_subset_seed, train_subset_fraction)
-
-    # Unlabeled subsets (`unlabeled_train`, `unlabeled_val`, ...) appear only when the prep
-    # pipeline wrote them. Iterating the file rather than a hardcoded tuple makes those splits
-    # available transparently.
-    split_names = list(metadata.splits)
+        metadata, key_to_split[TRAINING_SPLIT], train_subset_unit, train_subset_seed,
+        train_subset_fraction)
 
     # Load segment ID filter from precomputed results if requested.
     # The pickle files only cover labeled segments, so this filter is applied
@@ -331,15 +358,15 @@ def make_irap_data(
         per_kind["rgb"] = lambda img: hwc_to_chw_float_tensor(
             fit_to_size(img, target_wh, fit_mode, fill_rgb)
         )
-        transforms = {split: per_kind for split in split_names}
+        transforms = {key: per_kind for key in key_to_split}
 
     out = {}
-    for split in split_names:
-        out[split] = IRAPDataset(
+    for key, split in key_to_split.items():
+        out[key] = IRAPDataset(
             dataset_dir,
             split,
             metadata=metadata,
-            transforms=transforms.get(split)
+            transforms=transforms.get(key)
             if isinstance(transforms, dict)
             else transforms,
             context_window=context_window,
@@ -349,7 +376,7 @@ def make_irap_data(
             ncontext_segment_id_subset=(
                 None if is_unlabeled_split(split) else ncontext_segment_id_subset
             ),
-            segment_id_subset=train_segment_id_subset if split == TRAINING_SPLIT else None,
+            segment_id_subset=train_segment_id_subset if key == TRAINING_SPLIT else None,
             allow_missing_attributes=allow_missing_attributes,
             attributes=attributes,
             dataset_name=dataset_name,

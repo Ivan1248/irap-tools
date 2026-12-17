@@ -1,7 +1,6 @@
 """Tests of the random subsets of a split (`select_segment_subset`, `select_split_subset`) and of
 the training subsets of `make_irap_data`."""
 
-import json
 from pathlib import Path
 
 import numpy as np
@@ -10,13 +9,14 @@ import pytest
 from irap_data.context_window import ContextWindow
 from irap_data.metadata import (
     SUBSET_UNITS,
-    MetaFiles,
     compute_class_occurrence_counts,
     load_irap_metadata,
     select_segment_subset,
     select_split_segments,
     select_split_subset,
 )
+
+from synthetic_roads import write_road_metadata_dir
 
 #: The roads of the training split and their numbers of segments.
 TRAIN_ROAD_LENGTHS = {f"t{i}": length for i, length in enumerate([3, 8, 5, 1, 12, 6, 4, 9, 2, 7])}
@@ -85,11 +85,6 @@ def test_invalid_subsets_are_refused(kwargs, message):
 
 # Metadata and datasets ###########################################################################
 
-def _write_json(path: Path, obj) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(obj), encoding="utf-8")
-
-
 def write_metadata_dir(path: Path) -> Path:
     """Write the roads of `TRAIN_ROAD_LENGTHS` in 'train', two roads in 'val', and an unlabeled
     road in 'unlabeled_train'. Every segment has an image, and the labeled ones have the code of
@@ -98,17 +93,10 @@ def write_metadata_dir(path: Path) -> Path:
                    for road, length in {**TRAIN_ROAD_LENGTHS, "v0": 4, "v1": 5, "u0": 6}.items()}
     splits = {"train": [s for r in TRAIN_ROAD_LENGTHS for s in road_to_seq[r]],
               "val": road_to_seq["v0"] + road_to_seq["v1"], "unlabeled_train": road_to_seq["u0"]}
-    _write_json(path / MetaFiles.ATTRIBUTE_METADATA, {
-        "attribute_to_idx": {"A": 0}, "attribute_value_to_irap_number": {"A": {"a1": 1, "a2": 2}}})
-    _write_json(path / MetaFiles.SEGMENT_ID_TO_DATA_PATHS,
-                {s: {"rgb": f"images/{s}.png"} for seq in road_to_seq.values() for s in seq})
-    _write_json(path / MetaFiles.SEGMENT_ID_TO_ROAD_DATA, {
+    return write_road_metadata_dir(path, road_to_seq, splits, {
         s: {"distance_km": 0.02 * int(s.split("_")[1]), "length_km": 0.02,
             "required_attributes": {"A": 1 + int(s.split("_")[1]) % 2}}
         for s in splits["train"] + splits["val"]})
-    _write_json(path / MetaFiles.ROAD_ID_TO_SEGMENT_ID_SEQUENCE, road_to_seq)
-    _write_json(path / MetaFiles.SPLITS, splits)
-    return path
 
 
 @pytest.mark.parametrize("unit", SUBSET_UNITS)
