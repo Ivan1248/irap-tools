@@ -16,7 +16,7 @@ dependencies = [
 
 [project.optional-dependencies]
 xlsx = ["xlsxwriter"]
-test = ["pytest", "openpyxl"]
+test = ["pytest", "openpyxl", "xlsxwriter"]
 
 [project.scripts]
 irap-eval = "irap_evaluation.tools.cli:main"

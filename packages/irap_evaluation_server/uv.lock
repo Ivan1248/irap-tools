@@ -537,6 +537,7 @@ requires-dist = [
     { name = "pandas" },
     { name = "pyarrow", specifier = ">=15" },
     { name = "pytest", marker = "extra == 'test'" },
+    { name = "xlsxwriter", marker = "extra == 'test'" },
     { name = "xlsxwriter", marker = "extra == 'xlsx'" },
 ]
 provides-extras = ["xlsx", "test"]
