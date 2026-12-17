@@ -131,6 +131,18 @@ model_compatible_set = ie.get_model_compatible_set(metadata, "iRAP-Vietnam-2026-
 north_set = ie.select_evaluation_subset(reference_set, is_north, name="north")
 ```
 
+[Cross-validation](docs/evaluation.md#cross-validation) folds, with one prediction file per fold:
+
+```python
+from irap_data import add_fold_splits, load_folds
+
+folds = load_folds("folds/geo10.json")
+joined = ie.join_fold_predictions([ie.read_predictions(path) for path in fold_paths], folds)
+test_set = ie.get_full_set(add_fold_splits(metadata, folds), joined.header.dataset,
+                           folds.joined_test_split)
+result = ie.evaluate_predictions(joined, ie.group_bootstrap_by_road_group(test_set, folds))
+```
+
 Tables, JSON documents and the files of `irap-eval evaluate`:
 
 ```python
@@ -162,6 +174,7 @@ irap_evaluation/
 ├─ evaluation_sets, evaluation                       Scoring a model on an evaluation set
 ├─ methods, bootstrap                                Means over models, intervals and comparisons
 ├─ ensembling, baselines                             Combining predictions, uninformed baselines
+├─ cross_validation                                  Joining the predictions of folds
 ├─ reports/                                          Tables and JSON documents of results
 │                                                    (evaluation_report), coding tables
 └─ tools/                                            The irap-eval command (cli)

@@ -7,7 +7,7 @@ from run_helpers import (
     make_model,
     score_and_get_models,
 )
-from synthetic_vietnam import DATASET, SPLIT, make_whole_sequence_placement
+from synthetic_vietnam import DATASET, SPLIT
 
 from irap_evaluation_server.components.attribute_filter import AttributeSubset
 from irap_evaluation_server.label_counts import AttributeLabelCounts, count_attribute_labels
@@ -31,7 +31,7 @@ def test_count_attribute_labels():
         dataset=DATASET, split="val", name=ie.REFERENCE_SET_NAME, context_offsets=(0,),
         in_split_offsets=(), vocabulary=vocabulary, segment_ids=tuple(map(str, range(7))),
         class_indices=class_indices,
-        segment_placement=make_whole_sequence_placement(("s",) * 7))
+        segment_placement=ie.make_group_placement(("s",) * 7))
     assert count_attribute_labels(evaluation_set, ["b", "a", "c"]) == {
         "b": AttributeLabelCounts(num_labeled_segments=6, num_labeled_classes=1,
                                   num_minority_class_segments=0, num_smallest_class_segments=6),

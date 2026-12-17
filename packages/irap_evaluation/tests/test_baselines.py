@@ -15,9 +15,10 @@ from irap_evaluation.evaluation_sets import EvaluationSet, get_full_set
 from irap_evaluation.methods import compute_method_metrics
 from irap_evaluation.prediction_io import make_prediction_file_name, read_predictions
 from irap_evaluation.predictions import to_class_indices
+from irap_evaluation.sequence_blocks import make_group_placement
 from irap_evaluation.tools.cli import main
 
-from synthetic_vietnam import DATASET, SPLIT, make_whole_sequence_placement, write_metadata_dir
+from synthetic_vietnam import DATASET, SPLIT, write_metadata_dir
 
 #: Attributes of a large synthetic evaluation set with skewed class frequencies, in which the
 #: scores of the baselines are close to their expectations.
@@ -39,7 +40,7 @@ def _make_large_evaluation_set() -> EvaluationSet:
     return EvaluationSet(
         dataset=DATASET, split=SPLIT, name="large", context_offsets=(0,), in_split_offsets=(),
         vocabulary=vocabulary, segment_ids=segment_ids, class_indices=class_indices,
-        segment_placement=make_whole_sequence_placement(
+        segment_placement=make_group_placement(
             tuple(f"sequence{i // 100}" for i in range(NUM_SEGMENTS))))
 
 
@@ -50,7 +51,7 @@ def large_set_and_prior():
     evaluation_set = _make_large_evaluation_set()
     supports = {a: np.bincount(v, minlength=len(evaluation_set.vocabulary.get_irap_codes(a)))
                 for a, v in evaluation_set.class_indices.items()}
-    return evaluation_set, ClassPrior(DATASET, evaluation_set.vocabulary, supports)
+    return evaluation_set, ClassPrior(DATASET, "train", evaluation_set.vocabulary, supports)
 
 
 def test_the_prior_random_amf1_is_the_mean_of_one_over_the_number_of_classes(
@@ -117,22 +118,22 @@ def test_prior_random_draws_depend_only_on_the_seed(large_set_and_prior):
 def test_attributes_and_classes_without_training_segments():
     vocabulary = ClassVocabulary({"a": {"a1": 1, "a2": 2, "a3": 3}, "b": {"b1": 1, "b2": 2}})
     supports = {"a": np.array([3, 0, 1]), "b": np.array([0, 0])}
-    prior = ClassPrior(DATASET, vocabulary, supports)
+    prior = ClassPrior(DATASET, "train", vocabulary, supports)
     assert prior.attributes_without_training_labels == ("b",)
     assert list(prior.attribute_to_irap_codes) == ["a"]
     np.testing.assert_allclose(prior.class_frequencies["a"], [0.75, 0, 0.25])
     assert prior.get_classes_without_training_segments() == {"a": (2,)}
     assert len(prior.describe_gaps()) == 2
-    smoothed = ClassPrior(DATASET, vocabulary, supports, class_pseudo_count=1)
+    smoothed = ClassPrior(DATASET, "train", vocabulary, supports, class_pseudo_count=1)
     np.testing.assert_allclose(smoothed.class_frequencies["a"], [4 / 7, 1 / 7, 2 / 7])
     # The class without training segments is never drawn.
     predictions = make_prior_random_predictions(prior, SPLIT, [f"s{i}" for i in range(200)], 0)
     assert predictions.attributes == ("a",)
     assert 1 not in to_class_indices(predictions)["a"]
     with pytest.raises(ValueError, match="pseudo count"):
-        ClassPrior(DATASET, vocabulary, supports, class_pseudo_count=-1)
+        ClassPrior(DATASET, "train", vocabulary, supports, class_pseudo_count=-1)
     with pytest.raises(ValueError, match="one value per class"):
-        ClassPrior(DATASET, vocabulary, {**supports, "b": np.array([1])})
+        ClassPrior(DATASET, "train", vocabulary, {**supports, "b": np.array([1])})
 
 
 def test_the_prior_comes_from_the_full_set_of_the_training_split(tmp_path):

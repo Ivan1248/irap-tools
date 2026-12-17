@@ -36,6 +36,7 @@ from .bootstrap import (
     compute_resampled_differences,
     resample_model_metrics,
 )
+from .cross_validation import group_bootstrap_by_road_group, join_fold_predictions
 from .ensembling import (
     MEMBER_COMBINATIONS,
     MemberCombination,
@@ -170,4 +171,5 @@ from .sequence_blocks import (
     SegmentPlacement,
     assign_sequence_blocks,
     compute_segment_placement,
+    make_group_placement,
 )

@@ -210,7 +210,7 @@ Results keep only the attribute averages and per-attribute metrics. `compute_cla
 
 ## Baselines
 
-`irap-eval baselines` (module `baselines`) writes the prediction files of two uninformed baselines of a split, from the class frequencies of the full set of the training split `train` (`compute_class_prior`). They need no images, so they predict every segment of the full set of the split, with the context offsets `[0]`. Their headers have the training splits `["train"]`, no early stopping splits and no other training datasets.
+`irap-eval baselines` (module `baselines`) writes the prediction files of two uninformed baselines of a split, from the class frequencies of the full set of the training split `train` (`compute_class_prior`). They need no images, so they predict every segment of the full set of the split, with the context offsets `[0]`. Their headers have the training splits `["train"]`, no early stopping splits and no other training datasets. In Python, `compute_class_prior` also takes another training split, e.g. that of a [cross-validation](#cross-validation) fold.
 
 - **Prior** (`make_prior_predictions`, method `Prior`, which `irap-eval set-method` renames): one `probs` file with the class frequencies $\pi$ as the distribution of every segment, with the seed 0, on which its predictions do not depend. Its predicted class is the majority class of the training split, so its metrics of the predicted classes are those of the majority baseline, e.g. MCC is 0 (NaN for an attribute with one labeled class), and its AUROC is 0.5. Its NLL is the cross-entropy $-\sum_k p_k \ln \pi_k$ of the class frequencies $p$ of the scored split.
 - **Prior-random** (`make_prior_random_predictions`, method `PriorRandom`): 100 `hard` files (`--num-prior-random-models`), seeds 0 to 99, with classes drawn independently from $\pi$. They are the models of one method, so its means over models are the means over draws, and its intervals include their spread ([methods](#methods)). If $\pi$ equals the frequencies of the scored split, the expected F1 of a class is its frequency, so the expected `mF1` of an attribute with $K$ labeled classes is about $1/K$, and the expected MCC and informedness are 0.
@@ -262,6 +262,15 @@ The widths are at 80 blocks for a nominal 0.95. Over $\mathcal{K}_L$, both metho
 There are no p-values. A difference is significant at level $1 - c$ if its interval excludes 0. A one-sided test at level $\alpha$, e.g. whether $a$ is worse than $b$, uses the interval at $c = 1 - 2\alpha$.
 
 All models of both methods must have the same segments, road sequences and positions along them, attributes, null policy and maximum block length.
+
+## Cross-validation
+
+With cross-validation folds (`irap_data.CrossValidationFolds`), one model is trained per fold and predicts the test split of its fold, e.g. `geo10-3-test`. `join_fold_predictions(fold_predictions, folds)` joins the predictions of all folds, which then have the split `geo10-test`, with every labeled segment once. They are scored, resampled and compared like the predictions of one model, on the evaluation sets of that split in the metadata of `irap_data.add_fold_splits`. The joined predictions are not meant to be stored, since the files of the folds are their source.
+
+- **One score over all folds, not the mean of the scores of the folds.** The folds have different labeled classes, and a rare class can have few segments in each, so the means over classes of single folds differ in their classes.
+- **Held-out segments.** The predictions of a fold must be of a model that used no other splits than those of that fold without its test split (`train`, `val` or `trainval`). Any other split can have segments of its test split. This cannot be checked for `model.other_training_datasets`, e.g. another build of the dataset.
+- **Units of the bootstrap.** Roads close to each other are correlated, and the segments of a fold share a model. `group_bootstrap_by_road_group(evaluation_set, folds)` makes the bootstrap resample the road groups of the folds instead of the sequence blocks. The scores stay the same. Results with different units cannot be averaged or compared.
+- **Metrics of the confidence,** e.g. the manual review proportion and AUROC, rank the segments of all folds together, although their confidences come from different models.
 
 ## Interpreting results
 

@@ -45,6 +45,7 @@ class ClassPrior:
 
     Attributes:
         dataset: The dataset, a key of `irap_data.DATASET_PRESETS`.
+        training_split: The name of the training split.
         vocabulary: The classes of the attributes of the release.
         training_supports: Attribute of `vocabulary` -> (K,) number of labeled training segments
             of each class, in vocabulary order. Stored as int64 arrays.
@@ -58,6 +59,7 @@ class ClassPrior:
     """
 
     dataset: str
+    training_split: str
     vocabulary: ClassVocabulary
     training_supports: T.Mapping[str, np.ndarray]
     class_pseudo_count: float = 0.0
@@ -123,23 +125,28 @@ class ClassPrior:
 
 
 def compute_class_prior(metadata: IRAPMetadata, dataset: str,
-                        class_pseudo_count: float = 0.0) -> ClassPrior:
+                        class_pseudo_count: float = 0.0,
+                        training_split: str = TRAINING_SPLIT) -> ClassPrior:
     """Make the class prior of the attributes of a release from the full set
-    (`evaluation_sets.get_full_set`) of the training split (`irap_data.TRAINING_SPLIT`) of its
-    metadata: the segments of the split with an image and labels.
+    (`evaluation_sets.get_full_set`) of a training split of its metadata: the segments of the
+    split with an image and labels.
+
+    Args:
+        training_split: E.g. the training split of a cross-validation fold
+            (`irap_data.CrossValidationFolds.get_split_name`).
 
     Raises:
-        ValueError: If the metadata has no training split, or see `ClassPrior`.
+        ValueError: If the metadata has no such training split, or see `ClassPrior`.
     """
-    if TRAINING_SPLIT not in metadata.splits:
+    if training_split not in metadata.splits:
         raise ValueError(f"The metadata of {dataset} in {metadata.metadata_dir} has no training"
-                         f" split {TRAINING_SPLIT!r}. Its splits: {sorted(metadata.splits)}.")
-    training_set = get_full_set(metadata, dataset, TRAINING_SPLIT)
+                         f" split {training_split!r}. Its splits: {sorted(metadata.splits)}.")
+    training_set = get_full_set(metadata, dataset, training_split)
     vocabulary = training_set.vocabulary
     training_supports = {
         a: compute_num_segments_per_class(class_indices, len(vocabulary.get_irap_codes(a)))
         for a, class_indices in training_set.class_indices.items()}
-    return ClassPrior(dataset, vocabulary, training_supports, class_pseudo_count)
+    return ClassPrior(dataset, training_split, vocabulary, training_supports, class_pseudo_count)
 
 
 def _make_baseline_header(prior: ClassPrior, split: str, method_name: str, seed: int | None,
@@ -149,7 +156,7 @@ def _make_baseline_header(prior: ClassPrior, split: str, method_name: str, seed:
     details = {"baseline": baseline, "class_pseudo_count": prior.class_pseudo_count,
                "attributes_without_training_labels": list(
                    prior.attributes_without_training_labels)}
-    model = ModelInfo(method_name=method_name, training_splits=(TRAINING_SPLIT,),
+    model = ModelInfo(method_name=method_name, training_splits=(prior.training_split,),
                       early_stopping_splits=(), seed=seed, other_training_datasets=(),
                       details=details)
     return PredictionHeader(dataset=prior.dataset, split=split, model=model,

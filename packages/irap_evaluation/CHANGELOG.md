@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+Requires the unreleased irap_data.
+
+### Breaking changes
+- `ClassPrior` requires `training_split`.
+
+### New
+- Joint scoring of cross-validation folds: `join_fold_predictions` and `group_bootstrap_by_road_group`.
+
 ## 0.10.0 (2026-12-16)
 
 Requires irap_data 0.12.0.

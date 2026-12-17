@@ -116,6 +116,22 @@ def compute_segment_placement(
                             sequence_piece_lengths_m=gather(2, np.float64))
 
 
+def make_group_placement(group_ids: T.Sequence[str]) -> SegmentPlacement:
+    """Make a placement in which the segments of each group are one sequence block for every
+    maximum block length, so that the bootstrap resamples whole groups, e.g. of roads.
+
+    It has the groups in place of the road sequences, each with one sequence piece without length.
+
+    Args:
+        group_ids: (N,) the group of each segment.
+    """
+    num_segments = len(group_ids)
+    return SegmentPlacement(sequence_ids=tuple(group_ids),
+                            sequence_piece_indices=np.zeros(num_segments, dtype=np.int64),
+                            sequence_piece_positions_m=np.zeros(num_segments),
+                            sequence_piece_lengths_m=np.zeros(num_segments))
+
+
 def assign_sequence_blocks(sequence_piece_positions_m: np.ndarray,
                            sequence_piece_lengths_m: np.ndarray,
                            max_block_length_m: float) -> np.ndarray:

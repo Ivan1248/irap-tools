@@ -22,7 +22,7 @@ TRAINING_DATA_FIELDS = ("training_splits", "early_stopping_splits", "other_train
 
 
 def get_model_field_name(field: str) -> str:
-    """Return the name of a `ModelInfo` field in texts, e.g. "training splits"."""
+    """Return the name of a field of a header or of its model in texts, e.g. "training splits"."""
     return field.replace("_", " ")
 
 

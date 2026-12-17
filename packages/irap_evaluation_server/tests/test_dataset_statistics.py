@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from irap_data.metadata import IGNORE_LABEL_INDEX, ClassVocabulary, IRAPMetadata
 from run_helpers import OTHER_SPLIT
-from synthetic_vietnam import DATASET, SPLIT, make_whole_sequence_placement
+from synthetic_vietnam import DATASET, SPLIT
 
 from irap_evaluation_server.components.dataset_statistics_html import (
     HIDDEN_VALUE_TEXT,
@@ -42,7 +42,7 @@ def test_compute_evaluation_set_statistics():
         dataset=DATASET, split=SPLIT, name=ie.FULL_SET_NAME, context_offsets=(0,),
         in_split_offsets=(), vocabulary=vocabulary, segment_ids=tuple("01234"),
         class_indices=class_indices,
-        segment_placement=make_whole_sequence_placement(("r", "r", "s", "s", "s")))
+        segment_placement=ie.make_group_placement(("r", "r", "s", "s", "s")))
     statistics = compute_evaluation_set_statistics([evaluation_set], metadata)
     assert sorted(statistics.sequence_lengths.tolist()) == [2, 3]
     # 40 m of r and 60 m of s, where '4' adds nothing to the span of '2' and '3'.
