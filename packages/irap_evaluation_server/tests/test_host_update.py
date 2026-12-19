@@ -18,6 +18,7 @@ from irap_evaluation_server.host_update import (
     Instance,
     Mount,
     ServerUpdate,
+    main,
 )
 from irap_evaluation_server.update_files import (
     Release,
@@ -218,3 +219,24 @@ def test_old_backups_are_removed(instance, host):
     assert len(remaining) == NUM_KEPT_BACKUPS + 1
     assert remaining[:NUM_KEPT_BACKUPS - 1] == names[2:]
     assert remaining[-1] == "failed.2026-01-01T000000Z"
+
+
+def run_backup(instance: Instance, target_dir: Path) -> None:
+    main(["backup", "--instance-dir", str(instance.directory), "--target-dir", str(target_dir)])
+
+
+def test_backup(instance, tmp_path):
+    target_dir = instance.backups_dir / "copy"
+    run_backup(instance, target_dir)
+    assert read_rows(target_dir) == ["m"]
+    assert (target_dir / "submissions" / "1" / "predictions.parquet").read_text() == "predictions"
+    assert not (target_dir / "uploads").exists()
+    assert [p.name for p in instance.backups_dir.iterdir()] == ["copy"]
+
+
+def test_backup_refuses_existing_target(instance, tmp_path):
+    target_dir = tmp_path / "copy"
+    target_dir.mkdir()
+    with pytest.raises(FileExistsError):
+        run_backup(instance, target_dir)
+    assert not any(target_dir.iterdir())

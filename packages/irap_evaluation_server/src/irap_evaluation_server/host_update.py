@@ -9,6 +9,8 @@ command `update` installs it:
    does not serve the pages, it restores the old release and the copied data, and keeps the data of
    the failed release for inspection.
 
+The command `backup` copies the data of the running or stopped server.
+
 The instance directory on the host has `data/` (`config.ServerConfig.data_dir`), `updates/`
 (`update_files`), `backups/`, and `rehearsal/` while a release is tested.
 
@@ -209,11 +211,12 @@ class Instance:
 
 
 def copy_live_data(data_dir: Path, target_dir: Path) -> None:
-    """Copy the data of a running server for a rehearsal, without the uploads, the sessions and the
-    backups of migrations.
+    """Copy the data of a running server without the uploads, the sessions and the backups of
+    migrations.
 
-    The databases are copied before the prediction files, so that the files of all submissions
-    are in the copy, unless they are deleted meanwhile.
+    The databases are copied with the SQLite backup API, so that each copy is consistent, and
+    before the prediction files, so that the files of all submissions are in the copy, unless they
+    are deleted meanwhile.
     """
     target_dir.mkdir(mode=0o700)  # The data has the password hashes.
     for path in sorted(data_dir.glob("*.sqlite3")):
@@ -241,18 +244,38 @@ def make_rehearsal_setup(setup: ContainerSetup, data_dir: Path,
         else dc.replace(m, is_writable=False) for m in setup.mounts))
 
 
+def _write_directory_atomically(target_dir: Path, write: T.Callable[[Path], None]) -> None:
+    """Write a directory with `write` under a temporary name, and rename it to `target_dir` when it
+    is complete. So `target_dir` does not exist with incomplete content, also if the process is
+    killed."""
+    partial_dir = target_dir.with_name(f"partial.{target_dir.name}")
+    try:
+        write(partial_dir)
+    except BaseException:
+        shutil.rmtree(partial_dir, ignore_errors=True)
+        raise
+    partial_dir.rename(target_dir)
+
+
+def back_up_live_data(data_dir: Path, target_dir: Path) -> None:
+    """Copy the data of a running or stopped server (`copy_live_data`) to a new directory, and
+    create its parent directories if needed.
+
+    Raises:
+        FileExistsError: If `target_dir` exists.
+    """
+    if target_dir.exists():
+        raise FileExistsError(f"{target_dir} exists.")
+    target_dir.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    _write_directory_atomically(target_dir, lambda d: copy_live_data(data_dir, d))
+
+
 def _back_up_data(data_dir: Path, backup_dir: Path) -> None:
     """Copy the data of a stopped server without the uploads. `backup_dir` exists only once the copy
     is complete, so that incomplete data are never restored, also if the update is killed."""
     backup_dir.parent.mkdir(mode=0o700, exist_ok=True)
-    partial_dir = backup_dir.with_name(f"partial.{backup_dir.name}")
-    try:
-        shutil.copytree(data_dir, partial_dir, symlinks=True,
-                        ignore=shutil.ignore_patterns("uploads"))
-    except BaseException:
-        shutil.rmtree(partial_dir, ignore_errors=True)
-        raise
-    partial_dir.rename(backup_dir)
+    _write_directory_atomically(backup_dir, lambda d: shutil.copytree(
+        data_dir, d, symlinks=True, ignore=shutil.ignore_patterns("uploads")))
 
 
 def _remove_old_backups(backups_dir: Path) -> None:
@@ -364,15 +387,28 @@ class ServerUpdate:
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description="Updates the container of the evaluation server.")
-    parser.add_argument("command", choices=("check", "update"),
-                        help="'check' looks for a new release, and 'update' installs it.")
-    parser.add_argument("--instance-dir", type=Path, required=True,
-                        help="The directory with data/ and updates/ of the server.")
-    parser.add_argument("--image", default=DEFAULT_IMAGE,
-                        help="The image of the newest release (default: %(default)s).")
+    parser = argparse.ArgumentParser(
+        description="Updates and backups of the evaluation server's container.")
+    common_parser = argparse.ArgumentParser(add_help=False)
+    common_parser.add_argument("--instance-dir", type=Path, required=True,
+                               help="The directory with data/ and updates/ of the server.")
+    command_parsers = parser.add_subparsers(dest="command", required=True)
+    for command, help_text in (("check", "Look for a new release."),
+                               ("update", "Install the newest release.")):
+        command_parser = command_parsers.add_parser(command, parents=[common_parser],
+                                                    help=help_text)
+        command_parser.add_argument("--image", default=DEFAULT_IMAGE,
+                                    help="The image of the newest release (default: %(default)s).")
+    backup_parser = command_parsers.add_parser(
+        "backup", parents=[common_parser], help="Copy the data of the running or stopped server.")
+    backup_parser.add_argument("--target-dir", type=Path, required=True,
+                               help="The directory of the copy, which must not exist.")
     args = parser.parse_args(argv)
     instance = Instance(args.instance_dir.resolve())
+    if args.command == "backup":
+        back_up_live_data(instance.data_dir, args.target_dir)
+        print(f"The data are copied to {args.target_dir}.")
+        return
     host = ContainerHost()
     if args.command == "check":
         release = host.pull_image(args.image).release
