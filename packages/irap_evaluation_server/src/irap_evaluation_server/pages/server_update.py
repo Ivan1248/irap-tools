@@ -25,7 +25,8 @@ _STATE_DESCRIPTIONS: T.Mapping[UpdateState, str] = {
     "unchanged": "The newest release was already installed.",
     "rejected": "Refused before the server was stopped. The server was not changed.",
     "rolled_back": "The installation failed. The old version and its data are restored.",
-    "failed": "Failed, and the old version could not be restored. The server needs a repair.",
+    "failed": "Failed, and the old version could not be restored. The server needs a repair, see"
+              " docs/recovery.md of irap-evaluation-server.",
 }
 _CONSEQUENCES = (
     "The newest release is tested on a copy of the data first. If it does not work, the server is"

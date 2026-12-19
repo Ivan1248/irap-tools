@@ -1,8 +1,8 @@
 # Deployment
 
-The app runs in a rootless Podman container as a systemd service of a user (Quadlet), so that owners can [update](#updates) it in the app. [Caddy](https://caddyserver.com) on the host serves it over HTTPS. The host needs a public DNS name, Podman 5, systemd, and Python 3.11 or newer.
+The app runs in a rootless Podman container as a systemd service of a user (Quadlet), so that owners can [update](#updates) it in the app. [Caddy](https://caddyserver.com) on the host serves it over HTTPS. The host needs a public DNS name (for the HTTPS certificate), Podman 5, systemd, and Python 3.11 or newer.
 
-The files are in [`deployment/`](../deployment/). They assume these paths, so change them in the files if you use others:
+The configuration files are in [`deployment/`](../deployment/). They assume these paths:
 
 | Path | Content |
 |---|---|
@@ -10,6 +10,13 @@ The files are in [`deployment/`](../deployment/). They assume these paths, so ch
 | `~/data/irap-eval` | The instance: `server.toml`, `data/`, `updates/` and `backups/` |
 | `/srv/datasets` | The dataset directories |
 | `/srv/irap-eval/downloads` | The builds of the [dataset downloads](#dataset-downloads) |
+
+If the data are elsewhere, e.g. on another disk, link the paths to them, so that the files need no change. Links inside the mounted directories must be relative, since absolute ones do not resolve in the container.
+
+```bash
+sudo ln -s /mnt/sdb1/datasets /srv/datasets
+sudo ln -s /mnt/sdb1/irap-eval /srv/irap-eval
+```
 
 [`strider-test-deployment.md`](../deployment/deployment_example/strider-test-deployment.md) is an example with other paths.
 
@@ -78,83 +85,11 @@ After a change of `server.toml` or the dataset directories, run `systemctl --use
 
 An owner updates the server to the newest release on the Server update page. Without the app, run `systemctl --user start irap-eval-update` on the host.
 
-The host tests the release on a copy of the data before it installs it ([how it works](architecture.md#server-updates)). If the new release does not serve its pages, the old version and its data stay or are restored, and the Server update page shows the reason. For example, a release may need a change of `server.toml`. If the old version could not be restored, [repair the server](#repair-the-server-after-a-failed-update).
+The host tests the release on a copy of the data before it installs it ([how it works](architecture.md#server-updates)). If the new release does not serve its pages, the old version and its data stay or are restored, and the Server update page shows the reason. For example, a release may need a change of `server.toml`. If the old version could not be restored, [repair the server](recovery.md#repair-the-server-after-a-failed-update). If a problem appears after a successful update, [go back to the previous version](recovery.md#go-back-to-the-previous-version).
 
 The host keeps the data from before the last 3 updates in `backups/data.<time>/`, with the time in UTC, and the previous image as `localhost/irap-eval-server:previous`. It does not delete the data of failed releases, `backups/failed.<time>/`, or older images (`podman image prune`).
 
 The update script and the unit files are not part of a release. Update them with `git pull`, and copy changed unit files again.
-
-The steps in the next two sections have not been tried on a host yet (2026-12-17).
-
-### Go back to the previous version
-
-If a problem appears after an update, restore the version and the data from before it. An older version refuses databases that a newer one has migrated, so it needs the data too. The changes since the update are lost, but stay in `backups/replaced.<time>/`.
-
-1. Find the backup of the last update, the latest `data.<time>`:
-
-   ```bash
-   ls ~/data/irap-eval/backups
-   ```
-
-2. Restore it with the previous image:
-
-   ```bash
-   systemctl --user stop irap-eval-server
-   cd ~/data/irap-eval
-   mv data backups/replaced.$(date -u +%FT%H%M%SZ)
-   cp -a backups/data.<time> data
-   podman tag localhost/irap-eval-server:previous localhost/irap-eval-server:current
-   systemctl --user start irap-eval-server
-   ```
-
-3. Check that the pages are served:
-
-   ```bash
-   podman exec irap-eval-server irap-eval-server-check /irap-eval/server.toml
-   ```
-
-The Server update page still offers the newest release. Tell the other owners not to install it until there is a fixed one.
-
-### Repair the server after a failed update
-
-This is needed if the Server update page says that the server needs a repair, or `updates/last_update.json` has the state `failed`, which shows it also if the server is stopped.
-
-1. Find the cause in the logs and remove it, e.g. a full disk:
-
-   ```bash
-   journalctl --user -u irap-eval-update -n 100
-   journalctl --user -u irap-eval-server -n 100
-   ```
-
-2. Stop the server, and compare the version of the current image with the versions `old` and `new` of the update:
-
-   ```bash
-   systemctl --user stop irap-eval-server
-   cd ~/data/irap-eval
-   cat updates/last_update.json
-   podman image inspect --format '{{index .Labels "org.opencontainers.image.version"}}' localhost/irap-eval-server:current
-   ```
-
-   If it is the new version, set the old one:
-
-   ```bash
-   podman tag localhost/irap-eval-server:previous localhost/irap-eval-server:current
-   ```
-
-3. If `backups/` has a `data.<time>` with the time `started_at` of the update, the data were not restored. Restore them. Without this backup, `data/` already has the old data.
-
-   ```bash
-   mv data backups/replaced.$(date -u +%FT%H%M%SZ)   # if data/ exists
-   cp -a backups/data.<time> data
-   ```
-
-4. Start the server and check that the pages are served:
-
-   ```bash
-   systemctl --user reset-failed irap-eval-server
-   systemctl --user start irap-eval-server
-   podman exec irap-eval-server irap-eval-server-check /irap-eval/server.toml
-   ```
 
 ## Dataset downloads
 
@@ -195,32 +130,67 @@ Users download in the browser, or with command-line tools and a token from the D
 
 Back up `data/`, and keep the backups private, since they have the password hashes and the per-class scores of the private splits. `scores.sqlite3` and `vendor/` can be left out, since the server makes them again. [Persistent state](architecture.md#persistent-state) lists the files.
 
+The command `backup` copies `data/` while the server runs. It copies the databases with the SQLite backup API, so each one is consistent, and leaves out the uploads, the sessions and the backups of migrations. It runs with the Python of the host:
+
+```bash
+PYTHONPATH=~/projects/irap-tools/packages/irap_evaluation_server/src python3 -m irap_evaluation_server.host_update \
+    backup --instance-dir ~/data/irap-eval --target-dir ~/data/irap-eval/backups/copy.$(date -u +%FT%H%M%SZ)
+```
+
+Updates do not delete these copies. Copy them to another host, since a copy on the same disk does not survive a disk failure.
+
+[Restore a backup](recovery.md#restore-a-backup) describes how to restore a copy.
+
 Before a migration, the server also copies each database next to it, e.g. `archive.v5.<time>.backup.sqlite3`. It does not delete these copies.
 
 Deleting `storage_secret.txt` signs out all users.
 
-## Make an account an owner without the app
+## Move to another host
 
-If no owner can sign in, give the permission to another account in the database. Register an account first if there is none. The change applies at once.
+The instance directory, the datasets and the download builds have no paths of the host, so a move copies them unchanged while both servers are stopped. The commands run on the new host, which reaches the old one over SSH as `old`, e.g. with agent forwarding (`ssh -A`). Use the paths of the old host in the sources of `rsync`. This procedure has not been tried on a host yet (2026-12-19).
 
-```bash
-sqlite3 ~/data/irap-eval/data/accounts.sqlite3 \
-    "UPDATE accounts SET permission = 'owner' WHERE name = '<name>'; SELECT name, permission FROM accounts;"
-```
+1. Install the new host as in [Installation](#installation), with these changes:
 
-Do not delete `accounts.sqlite3` instead. This also removes the download grants and tokens, and the next visitor who registers becomes the owner.
+   - In installation step 1, do not copy the example `server.toml`. Step 3 below copies the one of the old host.
+   - In installation step 2, install the version of the old host, not the newest release, since an older version refuses databases that a newer one has migrated. The Server update page of the old host shows it as the running version, e.g. `0.3.0` in `0.3.0 (1a0174e)`.
 
-## Releases
+     ```bash
+     podman pull ghcr.io/ivan1248/irap-eval-server:<version>
+     podman tag ghcr.io/ivan1248/irap-eval-server:<version> localhost/irap-eval-server:current
+     ```
 
-The workflow [`evaluation-server.yml`](../../../.github/workflows/evaluation-server.yml) tests each push to `main` and each pull request. It also checks with [`check_image.py`](../deployment/check_image.py) that the new image migrates the data of the previous release, serves the pages and scores files.
+   - In installation step 3, do not start `irap-eval-server` yet.
+   - Skip installation step 4, since the accounts are in the copied data, and installation steps 5 and 6 until step 5 below.
 
-To publish a release:
-
-1. Set the version in `pyproject.toml`, run `uv lock` in `packages/irap_evaluation_server`, and commit both files. The image has the dependencies of `uv.lock`, so run it also after a change of the version or dependencies of `irap_data` or `irap_evaluation`. `uv lock --upgrade` updates the dependencies, e.g. for security fixes.
-2. Push the commit to `main`, then tag it and push the tag:
+2. Stop the old server and remove its service, so that neither an update nor a reboot starts it again:
 
    ```bash
-   git tag irap_evaluation_server-0.3.0 && git push origin irap_evaluation_server-0.3.0
+   ssh old 'systemctl --user disable --now irap-eval-update.path irap-eval-update-check.timer \
+       && systemctl --user stop irap-eval-server \
+       && rm ~/.config/containers/systemd/irap-eval-server.container \
+       && systemctl --user daemon-reload'
    ```
 
-The workflow publishes the image as `ghcr.io/ivan1248/irap-eval-server:<version>` and `:latest`, which the servers install. So whoever can push such a tag decides what runs on them. Restrict the tags `irap_evaluation_server-*` with a tag ruleset, and set required reviewers for the environment `release`.
+3. Copy `server.toml` and `data/` of the instance, each dataset of `server.toml`, and the download builds. The builds stay served, since the metadata of the datasets do not change. For the downloads, first create the directory as in step 1 of [Dataset downloads](#dataset-downloads), and after the copy set the ACLs of the copied files.
+
+   ```bash
+   rsync -a old:data/irap-eval/server.toml ~/data/irap-eval/
+   rsync -a old:data/irap-eval/data/ ~/data/irap-eval/data/
+   sudo install -d -o $USER -g $(id -gn) /srv/datasets
+   rsync -a old:/srv/datasets/iRAP-Vietnam-2026-11-26/ /srv/datasets/iRAP-Vietnam-2026-11-26/
+   rsync -a --exclude .building old:/srv/irap-eval/downloads/ /srv/irap-eval/downloads/
+   sudo setfacl -R -m u:caddy:rX,d:u:caddy:rX /srv/irap-eval/downloads
+   ```
+
+4. Start the new server and check that it serves the pages:
+
+   ```bash
+   systemctl --user start irap-eval-server
+   podman exec irap-eval-server irap-eval-server-check /irap-eval/server.toml
+   ```
+
+5. Point the DNS name to the new host, then do installation steps 5 (Caddy) and 6 (firewall). Until the change of the DNS record has spread, some users reach the old host, which answers with an error.
+
+6. Keep the instance directory of the old host until the new host has run for a while. To go back, stop the new server and install the service on the old host again (installation step 3). The changes made on the new host are then lost.
+
+With a new DNS name, set it in the Caddyfile. The users then sign in again, since browsers keep the session cookie per name.

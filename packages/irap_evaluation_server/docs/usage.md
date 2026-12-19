@@ -17,7 +17,7 @@ Users register and sign in with the links in the top bar. Each permission includ
 - A permission change applies at once, also to open pages.
 - A session lasts until 14 days after the browser's first visit.
 - Passwords cannot be changed. If a user loses one, an admin removes the account, and the user registers again.
-- If no owner can sign in, an administrator of the host can [make another account an owner](deployment.md#make-an-account-an-owner-without-the-app).
+- If no owner can sign in, an administrator of the host can [make another account an owner](recovery.md#make-an-account-an-owner-without-the-app).
 - The app does not limit registrations or sign-in attempts, so use long passwords.
 
 ## Private splits

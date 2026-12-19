@@ -12,10 +12,12 @@ A web app that stores, scores, compares, analyses and ensembles model prediction
 | Action log | All changes, with the name of the user. Writers only. |
 | Accounts, Display settings, Server update | Administration, in the Admin menu. |
 
-Anyone who can open the app can view it and download prediction files, scores and coding tables. Changes need an [account](docs/usage.md#accounts) with write permission.
+Visitors can view the pages and download prediction files, scores and coding tables without an account. The [permissions of accounts](docs/usage.md#accounts) control everything else.
 
-- [Rules and limits](docs/usage.md): accounts, private splits, files, ensembles and label reviews.
-- [Deployment](docs/deployment.md): how to install, update and repair a public server, offer dataset downloads, and publish releases.
+- [Usage rules](docs/usage.md): accounts, private splits, files, ensembles and label reviews.
+- [Deployment](docs/deployment.md): how to install, update, back up and move a server, and offer dataset downloads.
+- [Recovery](docs/recovery.md): how to go back to the previous version, repair the server after a failed update, restore a backup, and make an account an owner without the app.
+- [Development](docs/development.md): how to run the tests, try the pages with synthetic predictions, change a database schema, and publish a release.
 - [Architecture](docs/architecture.md): modules, persistent state, concurrency, request flows and security boundaries.
 
 ## Quick start
@@ -57,19 +59,3 @@ dataset_dir = "/data/iRAP-BH"
 - Models of a dataset that is removed from the configuration are kept, but neither scored nor shown.
 
 Admins choose the [default dataset, split and evaluation set](docs/usage.md#display-settings) and the shown metrics in the app.
-
-## Development
-
-Run the tests from the irap-tools checkout:
-
-```bash
-uv run --project packages/irap_evaluation_server --extra test python -m pytest packages/irap_evaluation_server/tests
-```
-
-[`scripts/add_synthetic_predictions.py`](scripts/add_synthetic_predictions.py) fills an archive with synthetic predictions to try the pages:
-
-```bash
-python packages/irap_evaluation_server/scripts/add_synthetic_predictions.py server.toml iRAP-Vietnam-2026-11-26
-```
-
-A server has been in production since 2026-10-12, so a change of a database schema needs a migration (see [database access](docs/architecture.md#database-access)).
