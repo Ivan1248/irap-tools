@@ -15,7 +15,7 @@ Without extras, the package needs only NumPy, and `import irap_data` does not im
 
 ## Data layout
 
-Each dataset has a name, a key of `DATASET_PRESETS`: `iRAP-BH` (`BH_DATASET_NAME`), and one name per iRAP-Vietnam build, named by the date of its metadata, e.g. `iRAP-Vietnam-2026-11-26` (`VIETNAM_DATASET_NAMES`). A name stands for one build, so that predictions and scores of different builds are not mixed. The name is not checked against the files.
+Each dataset has a name, a key of `DATASET_PRESETS`: one name per iRAP-BH build (`BH_DATASET_NAMES`) and one per iRAP-Vietnam build (`VIETNAM_DATASET_NAMES`). The first iRAP-BH build, the FPZ version, is `iRAP-BH` (`BH_DATASET_NAME`). The later builds are named by the date of their metadata, e.g. `iRAP-BH-2026-12-21` and `iRAP-Vietnam-2026-11-26`. The comments of `BH_DATASET_NAMES` and `VIETNAM_DATASET_NAMES` list what each build changes. The tools that made `iRAP-BH-2026-12-21` from `iRAP-BH`, and the commands used, are on the branch `irap-bh-2026-12-21-build-tools`. A name stands for one build, so that predictions and scores of different builds are not mixed. The name is not checked against the files.
 
 Set `IRAP_HOME` (or `DATASETS_PATH`) to a directory that contains a directory per dataset, named like the dataset, e.g. `iRAP-BH/` and `iRAP-Vietnam-2026-11-26/`, with the images and the metadata. These are the defaults when no directory is given.
 

@@ -2,8 +2,13 @@
 
 ## Unreleased
 
+### Breaking changes
+- `resolve_irap_paths` requires `dataset_name`.
+
 ### Added
 - Cross-validation folds of groups of nearby roads: `make_folds` and `make_irap_data(folds_path=..., fold_index=...)`.
+- The builds `"iRAP-BH-2026-12-21"` and `"iRAP-Vietnam-2026-12-20"`, with the Area type classes named as in the iRAP coding manual (code 1 rural, code 2 urban); the codes and class indices are unchanged. The iRAP-BH build also restores roads 914, 915 and 943 and cuts the road sequences where the split changes.
+- `BH_DATASET_NAMES`, and `make_bh_data(dataset_name=...)`.
 
 ## 0.12.0 (2026-12-16)
 

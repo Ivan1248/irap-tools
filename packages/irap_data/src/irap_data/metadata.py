@@ -77,12 +77,24 @@ class DatasetPreset:
                              in_split_range=self.reference_in_split_offsets)
 
 
-#: The name of the iRAP-BH dataset.
+#: The name of the first iRAP-BH build, the FPZ version, and the default of `make_bh_data`.
 BH_DATASET_NAME = "iRAP-BH"
+#: The names of the iRAP-BH datasets, one per build. The builds after the first are named after
+#: the date of their metadata and derived from it by the tools `derive_build` and
+#: `restore_bh_roads` of the branch `irap-bh-2026-12-21-build-tools`. Separate names keep the
+#: predictions and scores of different builds apart.
+#: - 2026-12-21: the Area type classes named as in the iRAP coding manual (1 rural, 2 urban), the
+#:   road data and road sequences of roads 914, 915 and 943 restored from the original version
+#:   of iRAP-BH, the two extra keys of road sequence 743 and the empty road sequences 1077 and
+#:   1079 removed, and the road sequences cut where the split group of their segments changes. It
+#:   replaces the build of 2026-12-20, which lacked the three roads and was not used.
+BH_DATASET_NAMES: tuple[str, ...] = (BH_DATASET_NAME, "iRAP-BH-2026-12-21")
 #: The names of the iRAP-Vietnam datasets, one per build, after the date of its metadata. Separate
 #: names keep the predictions and scores of different builds apart.
+#: - 2026-12-20: the Area type classes named as in the iRAP coding manual (1 rural, 2 urban).
 VIETNAM_DATASET_NAMES: tuple[str, ...] = (
-    "iRAP-Vietnam-2026-10-09", "iRAP-Vietnam-2026-11-26", "iRAP-Vietnam-2026-12-13")
+    "iRAP-Vietnam-2026-10-09", "iRAP-Vietnam-2026-11-26", "iRAP-Vietnam-2026-12-13",
+    "iRAP-Vietnam-2026-12-20")
 
 # The segments that the sequential enhancement of Kačan et al. can predict. It reads the base model
 # outputs at offsets -10 to 10, which must be in the split, as the outputs on training segments are
@@ -104,7 +116,7 @@ VIETNAM_PRESET = DatasetPreset(attributes=get_attrs_to_include(),
 #: Presets by dataset name, as in `irap_dataset.IRAP_DATASET_FACTORIES`. Neither they nor the
 #: evaluation sets apply the iRAP-BH N-context filter (`load_ncontext_segment_ids`).
 DATASET_PRESETS: dict[str, DatasetPreset] = {
-    BH_DATASET_NAME: _BH_PRESET,
+    **{name: _BH_PRESET for name in BH_DATASET_NAMES},
     **{name: VIETNAM_PRESET for name in VIETNAM_DATASET_NAMES},
 }
 
@@ -143,19 +155,20 @@ def get_default_dataset_dir(dataset_name: str) -> Path:
 
 def resolve_irap_paths(
     *,
+    dataset_name: str,
     dataset_dir: str | Path | None = None,
     metadata_dir: str | Path | None = None,
 ) -> tuple[Path, Path]:
-    """Resolve the iRAP-BH dataset and metadata directories.
+    """Resolve the dataset and metadata directories of a dataset.
 
-    The dataset directory defaults to `get_default_dataset_dir(BH_DATASET_NAME)`, and the
+    The dataset directory defaults to `get_default_dataset_dir(dataset_name)`, and the
     metadata directory to the dataset directory.
 
     Returns:
         `(dataset_dir, metadata_dir)`.
     """
     if dataset_dir is None:
-        dataset_dir = get_default_dataset_dir(BH_DATASET_NAME)
+        dataset_dir = get_default_dataset_dir(dataset_name)
     if metadata_dir is None:
         metadata_dir = dataset_dir
     return Path(dataset_dir), Path(metadata_dir)
@@ -333,7 +346,7 @@ def get_class_counts(metadata_dir: str | Path) -> tuple[int, ...]:
 
 
 def get_bh_class_counts(metadata_dir: str | Path | None = None) -> tuple[int, ...]:
-    _, metadata_dir = resolve_irap_paths(metadata_dir=metadata_dir)
+    _, metadata_dir = resolve_irap_paths(dataset_name=BH_DATASET_NAME, metadata_dir=metadata_dir)
     return get_class_counts(metadata_dir)
 
 
@@ -840,11 +853,18 @@ def compute_segment_context_ids(
     return {sid: ids for sid, ids in segment_id_to_context_ids.items() if ids is not None}
 
 
+#: The split whose labels models are trained on.
+TRAINING_SPLIT = "train"
+#: The splits that carry labels. `splits.json` can have other keys, e.g. the unlabeled splits
+#: (`is_unlabeled_split`) and the `all` of iRAP-BH, which overlaps them.
+LABELED_SPLITS: tuple[str, ...] = (TRAINING_SPLIT, "val", "test")
+
+
 def load_ncontext_segment_ids(
     seg_to_res_path: T.Union[str, Path],
     road_sequences: T.Union[str, Path, T.Mapping[str, T.Sequence[str]]],
     max_N: int = 10,
-    splits: T.Sequence[str] = ("train", "val", "test"),
+    splits: T.Sequence[str] = LABELED_SPLITS,
 ) -> set[str]:
     """Load the N-context subset: the segments of precomputed split results whose `max_N`
     preceding and `max_N` following segments of their road sequence are in the same split.
@@ -925,8 +945,6 @@ def load_ncontext_segment_ids(
     return filtered_segment_ids
 
 
-#: The split whose labels models are trained on.
-TRAINING_SPLIT = "train"
 _UNLABELED_SPLIT_PREFIX = "unlabeled_"
 
 

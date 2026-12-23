@@ -10,7 +10,7 @@ import typing as T
 import irap_evaluation as ie
 from fastapi import Request
 from fastapi.responses import PlainTextResponse
-from irap_data import BH_DATASET_NAME
+from irap_data import BH_DATASET_NAMES
 from irap_data.metadata import is_unlabeled_split
 from irap_data.reports.statistics import AttributeDistribution
 from nicegui import app, run, ui
@@ -475,7 +475,7 @@ def _create_download_panel(dataset: str, account: Account | None, level: Downloa
                  " private ones, e.g. test. Extract the files of a level into one directory.")
         if level is None:
             approval = (" The authors of the dataset approve each user first, so give the admin"
-                        " your name and affiliation." if dataset == BH_DATASET_NAME else "")
+                        " your name and affiliation." if dataset in BH_DATASET_NAMES else "")
             ui.label(f"Your account cannot download it. Ask an admin for access.{approval}")
             return
         manifest = catalog.get_manifest(dataset)

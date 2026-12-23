@@ -21,7 +21,9 @@ from .image_utils import (
 )
 from .metadata import (
     BH_DATASET_NAME,
+    BH_DATASET_NAMES,
     DATASET_PRESETS,
+    LABELED_SPLITS,
     NO_DATA_PATH,
     TRAINING_SPLIT,
     VIETNAM_DATASET_NAMES,
@@ -29,7 +31,6 @@ from .metadata import (
     IRAPMetadata,
     SubsetUnit,
     compute_num_labeled_per_attribute,
-    get_default_dataset_dir,
     is_unlabeled_split,
     load_irap_metadata,
     load_ncontext_segment_ids,
@@ -82,10 +83,8 @@ class IRAPDataset(Dataset):
             `missing_frames.check_has_required_offset`).
     """
 
-    # Canonical labeled subsets. The constructor accepts any key present in
-    # `splits.json` (including `unlabeled_*` ones produced by the Vietnam prep
-    # pipeline), but this tuple names the splits expected to carry labels.
-    subsets = ("train", "val", "test")
+    # The constructor accepts any key of `splits.json`, also the unlabeled splits.
+    subsets = LABELED_SPLITS
 
     def __init__(
         self,
@@ -388,6 +387,7 @@ def make_irap_data(
 
 def make_bh_data(
     *,
+    dataset_name: str = BH_DATASET_NAME,
     dataset_dir: str | Path | None = None,
     metadata_dir: str | Path | None = None,
     use_ncontext_filter: bool,
@@ -398,9 +398,10 @@ def make_bh_data(
     """Build iRAP-BH dataset splits.
 
     Convenience wrapper around `make_irap_data` with the directories of `resolve_irap_paths`
-    and the defaults of `DATASET_PRESETS[BH_DATASET_NAME]`.
+    and the defaults of `DATASET_PRESETS[BH_DATASET_NAME]`, which all builds share.
 
     Args:
+        dataset_name: The build, one of `BH_DATASET_NAMES`.
         use_ncontext_filter: Whether the labeled splits are restricted to the N-context subsets
             of the original code (see `load_ncontext_segment_ids`), as in Kačan et al. It has no
             default, so that the variant is part of every call, e.g. of experiment names.
@@ -408,15 +409,18 @@ def make_bh_data(
             the datasets of all builds and of iRAP-Vietnam compatible with each other and with
             the evaluation sets, although their `attribute_metadata.json` files differ.
     """
+    if dataset_name not in BH_DATASET_NAMES:
+        raise ValueError(f"Unknown iRAP-BH dataset {dataset_name!r}."
+                         f" Choose from {list(BH_DATASET_NAMES)}.")
     dataset_dir, metadata_dir = resolve_irap_paths(
-        dataset_dir=dataset_dir, metadata_dir=metadata_dir
+        dataset_name=dataset_name, dataset_dir=dataset_dir, metadata_dir=metadata_dir
     )
     return make_irap_data(
         dataset_dir=dataset_dir,
         metadata_dir=metadata_dir,
         use_ncontext_filter=use_ncontext_filter,
         allow_missing_attributes=allow_missing_attributes,
-        dataset_name=BH_DATASET_NAME,
+        dataset_name=dataset_name,
         attributes=attributes,
         **kwargs,
     )
@@ -468,9 +472,8 @@ def make_vietnam_data(
     if dataset_name not in VIETNAM_DATASET_NAMES:
         raise ValueError(f"Unknown iRAP-Vietnam dataset {dataset_name!r}."
                          f" Choose from {list(VIETNAM_DATASET_NAMES)}.")
-    if dataset_dir is None:
-        dataset_dir = get_default_dataset_dir(dataset_name)
-    if metadata_dir is not None and Path(metadata_dir) != Path(dataset_dir):
+    dataset_dir, _ = resolve_irap_paths(dataset_name=dataset_name, dataset_dir=dataset_dir)
+    if metadata_dir is not None and Path(metadata_dir) != dataset_dir:
         raise ValueError(
             "metadata_dir should not be passed explicitly or should be the same as dataset_dir"
         )
@@ -497,7 +500,8 @@ def make_vietnam_data(
 # strings used by CLI tools (vlm_inference, agent_classify, ...). Like `DATASET_PRESETS`, they do
 # not apply the N-context filter.
 IRAP_DATASET_FACTORIES = {
-    BH_DATASET_NAME: functools.partial(make_bh_data, use_ncontext_filter=False),
+    **{name: functools.partial(make_bh_data, dataset_name=name, use_ncontext_filter=False)
+       for name in BH_DATASET_NAMES},
     **{name: functools.partial(make_vietnam_data, dataset_name=name)
        for name in VIETNAM_DATASET_NAMES},
 }
