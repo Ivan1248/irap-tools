@@ -147,20 +147,14 @@ Deleting `storage_secret.txt` signs out all users.
 
 ## Move to another host
 
-The instance directory, the datasets and the download builds have no paths of the host, so a move copies them unchanged while both servers are stopped. The commands run on the new host, which reaches the old one over SSH as `old`, e.g. with agent forwarding (`ssh -A`). Use the paths of the old host in the sources of `rsync`. This procedure has not been tried on a host yet (2026-12-19).
+The instance directory, the datasets and the download builds contain only paths inside the container, so a move copies them unchanged while both servers are stopped. The commands run on the new host, which reaches the old one over SSH by the host name `old`, e.g. an entry in `~/.ssh/config`. With agent forwarding (`ssh -A` to the new host), it uses your key. If the old host has other paths than those of the table at the top, change the sources of `rsync`. This procedure has not been tried on a host yet (2026-12-19).
 
 1. Install the new host as in [Installation](#installation), with these changes:
 
    - In installation step 1, do not copy the example `server.toml`. Step 3 below copies the one of the old host.
-   - In installation step 2, install the version of the old host, not the newest release, since an older version refuses databases that a newer one has migrated. The Server update page of the old host shows it as the running version, e.g. `0.3.0` in `0.3.0 (1a0174e)`.
-
-     ```bash
-     podman pull ghcr.io/ivan1248/irap-eval-server:<version>
-     podman tag ghcr.io/ivan1248/irap-eval-server:<version> localhost/irap-eval-server:current
-     ```
-
    - In installation step 3, do not start `irap-eval-server` yet.
-   - Skip installation step 4, since the accounts are in the copied data, and installation steps 5 and 6 until step 5 below.
+   - Skip installation step 4, since the accounts are in the copied data.
+   - Do installation steps 5 and 6 later, in step 5 below.
 
 2. Stop the old server and remove its service, so that neither an update nor a reboot starts it again:
 
@@ -171,14 +165,17 @@ The instance directory, the datasets and the download builds have no paths of th
        && systemctl --user daemon-reload'
    ```
 
-3. Copy `server.toml` and `data/` of the instance, each dataset of `server.toml`, and the download builds. The builds stay served, since the metadata of the datasets do not change. For the downloads, first create the directory as in step 1 of [Dataset downloads](#dataset-downloads), and after the copy set the ACLs of the copied files.
+3. Copy `server.toml` and `data/` of the instance, each dataset of `server.toml`, and the download builds. The builds stay served, since the metadata of the datasets do not change. The directory of the downloads is created as in step 1 of [Dataset downloads](#dataset-downloads), but its ACLs are set after the copy, so that they apply to the copied files.
 
    ```bash
    rsync -a old:data/irap-eval/server.toml ~/data/irap-eval/
    rsync -a old:data/irap-eval/data/ ~/data/irap-eval/data/
    sudo install -d -o $USER -g $(id -gn) /srv/datasets
+   # One line for each dataset of server.toml:
    rsync -a old:/srv/datasets/iRAP-Vietnam-2026-11-26/ /srv/datasets/iRAP-Vietnam-2026-11-26/
+   sudo install -d -o $USER -g $(id -gn) -m 750 /srv/irap-eval /srv/irap-eval/downloads
    rsync -a --exclude .building old:/srv/irap-eval/downloads/ /srv/irap-eval/downloads/
+   sudo setfacl -m u:caddy:x /srv/irap-eval
    sudo setfacl -R -m u:caddy:rX,d:u:caddy:rX /srv/irap-eval/downloads
    ```
 
@@ -191,6 +188,6 @@ The instance directory, the datasets and the download builds have no paths of th
 
 5. Point the DNS name to the new host, then do installation steps 5 (Caddy) and 6 (firewall). Until the change of the DNS record has spread, some users reach the old host, which answers with an error.
 
-6. Keep the instance directory of the old host until the new host has run for a while. To go back, stop the new server and install the service on the old host again (installation step 3). The changes made on the new host are then lost.
+   With a new DNS name, set it in the Caddyfile. The users then sign in again, since browsers keep the session cookie per name.
 
-With a new DNS name, set it in the Caddyfile. The users then sign in again, since browsers keep the session cookie per name.
+6. Keep the instance directory of the old host until the new host has run for a while. To go back, stop the new server and install the service on the old host again (installation step 3). The changes made on the new host are then lost.
