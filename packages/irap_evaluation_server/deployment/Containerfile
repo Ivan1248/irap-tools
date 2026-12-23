@@ -9,6 +9,13 @@ WORKDIR /app
 # The bytecode is compiled in the build, since a container that compiles it loses it when it stops.
 ENV UV_PROJECT_ENVIRONMENT=/app/venv UV_PYTHON_DOWNLOADS=never UV_COMPILE_BYTECODE=1 \
     PATH=/app/venv/bin:$PATH PYTHONUNBUFFERED=1
+# Arrow allocates with malloc, and glibc serves each allocation of at least 4 MiB with its own
+# mmap, so that the memory of large freed arrays, e.g. of iRAP-BH files, returns to the system.
+# With Arrow's default mimalloc and the dynamic mmap threshold of glibc, scoring an iRAP-BH train
+# file and aligning it for the Analysis page left 2.5 GiB of freed memory in the process, and with
+# these settings 1.0 GiB, at 4 % slower scoring. A threshold of 2 MiB left 0.36 GiB at 19 %
+# slower scoring (2026-12-20).
+ENV ARROW_DEFAULT_MEMORY_POOL=system MALLOC_MMAP_THRESHOLD_=4194304
 COPY packages/irap_data packages/irap_data
 COPY packages/irap_evaluation packages/irap_evaluation
 COPY packages/irap_evaluation_server packages/irap_evaluation_server
