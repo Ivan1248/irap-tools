@@ -2,8 +2,8 @@
 
 Anyone can view the archive, also without an account. The permission of an account
 (`Permission`) says what else it may do: 'view' nothing else, 'write' also change the archive,
-review labels (`label_reviews`) and see the action log, 'admin' also download the per-class
-scores of the private splits (`datasets.DatasetContext.is_private_split`), change the
+review labels (`label_reviews`) and see the action log, 'admin' also see the details of the
+private splits (`can_see_private_splits`), change the
 permissions of the accounts and remove them, and change the display settings (`display_settings`),
 and 'owner' also update the server (`server_updates`). Only owners can make an account an owner,
 or change or remove the account of an owner. The first account to register is an owner, and later
@@ -42,9 +42,9 @@ PERMISSION_DESCRIPTIONS: T.Mapping[Permission, str] = {
     "write": "Can also upload, replace and delete files, delete models and methods, edit"
              " descriptions, create ensembles, add baselines, review labels and see the action"
              " log.",
-    "admin": "Can also see the per-class scores of the private splits, e.g. test, download every"
-             " offered dataset in full, grant downloads, change the permissions of the accounts"
-             " and remove them, and change the display settings.",
+    "admin": "Can also see the per-class scores, the Analysis page and the images of the private"
+             " splits, e.g. test, download every offered dataset in full, grant downloads, change"
+             " the permissions of the accounts and remove them, and change the display settings.",
     "owner": "Can also update the server, make other accounts owners, and change or remove the"
              " accounts of owners.",
 }
@@ -192,10 +192,17 @@ def get_assignable_permissions(actor: Account | None, account: Account) -> tuple
     return PERMISSIONS[:PERMISSIONS.index(actor.permission) + 1]
 
 
-def can_see_class_scores(account: Account | None, is_split_private: bool) -> bool:
-    """Return whether an account, or a visitor (None), can see the per-class scores of a split,
-    which are only for admins on a private split (`datasets.DatasetContext.is_private_split`)."""
-    return is_admin(account) or not is_split_private
+def can_see_private_splits(account: Account | None) -> bool:
+    """Return whether an account, or a visitor (None), can see the details of the private splits
+    (`datasets.DatasetContext.is_private_split`) that reveal their labels: their per-class scores
+    and class counts, their Analysis page and their segment images. Only admins can."""
+    return is_admin(account)
+
+
+def can_see_split_details(account: Account | None, is_split_private: bool) -> bool:
+    """Return whether an account, or a visitor (None), can see the details of a split that reveal
+    its labels (`can_see_private_splits`)."""
+    return not is_split_private or can_see_private_splits(account)
 
 
 def hash_password(password: str) -> str:

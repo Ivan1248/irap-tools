@@ -66,7 +66,7 @@ class DatasetConfig:
         dataset_dir: The dataset directory, with the metadata files (see
             `irap_data.load_irap_metadata`) and the images, whose paths in the metadata are
             relative to it (`segment_id_to_data_paths_rel.json`).
-        private_splits: The splits whose labels and images are kept unseen, e.g. test, or None
+        private_splits: The splits whose labels and images are only for admins, e.g. test, or None
             for `DEFAULT_PRIVATE_SPLITS`. All splits are scored (see
             `datasets.DatasetContext.is_private_split`).
         download_levels: The levels at which the dataset is offered for download, always with

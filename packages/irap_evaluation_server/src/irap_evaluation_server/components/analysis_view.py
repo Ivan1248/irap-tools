@@ -81,27 +81,36 @@ class AnalysisView:
 
     @classmethod
     def from_query(cls, query: T.Mapping[str, str],
-                   dataset_contexts: T.Mapping[str, DatasetContext],
-                   defaults: ViewDefaults) -> T.Self:
+                   dataset_contexts: T.Mapping[str, DatasetContext], defaults: ViewDefaults,
+                   includes_private_splits: bool) -> T.Self:
         """Parse the query parameters of `to_path`, and fill in the default dataset, split and
-        evaluation set. The default dataset is among those with public labeled splits, if there
-        are any, and the default split is among these splits.
+        evaluation set. The default dataset is among those with analysis splits
+        (`DatasetContext.list_analysis_splits`), if there are any, and the default split is
+        among these splits.
+
+        Args:
+            includes_private_splits: Whether the private splits are analysis splits, for an
+                account that can see them (`accounts.can_see_private_splits`).
 
         Raises:
             ValueError: For an unknown dataset, evaluation set or panel, a dataset without
-                public labeled splits, a split that is not a public labeled split, or a malformed
-                model number, cell or choice of the labeling errors.
+                analysis splits, a split that is not an analysis split, or a malformed model
+                number, cell or choice of the labeling errors.
         """
         dataset = parse_dataset(query, dataset_contexts, defaults,
-                                list_analysis_datasets(dataset_contexts))
-        public_labeled_splits = dataset_contexts[dataset].public_labeled_splits
-        if not public_labeled_splits:
-            raise ValueError(f"The dataset {dataset!r} has no public labeled split"
-                             f" (private_splits in the server configuration).")
-        split = query.get("split") or defaults.select_split(public_labeled_splits)
-        if split not in public_labeled_splits:
-            raise ValueError(f"{split!r} is not a public labeled split of {dataset!r}. Its public"
-                             f" labeled splits: {', '.join(public_labeled_splits)}.")
+                                list_analysis_datasets(dataset_contexts, includes_private_splits))
+        context = dataset_contexts[dataset]
+        analysis_splits = context.list_analysis_splits(includes_private_splits)
+        if not analysis_splits:
+            raise ValueError(f"The dataset {dataset!r} has no labeled split that you can analyse."
+                             f" Only admins can analyse the private splits (private_splits in"
+                             f" the server configuration).")
+        split = query.get("split") or defaults.select_split(analysis_splits)
+        if split not in analysis_splits:
+            kind = ("private, which only admins can analyse"
+                    if context.is_private_split(split) else "not a labeled split")
+            raise ValueError(f"{split!r} of {dataset!r} is {kind}. The splits that you can"
+                             f" analyse: {', '.join(analysis_splits)}.")
         panel = query.get("panel") or DEFAULT_ANALYSIS_PANEL
         if panel not in ANALYSIS_PANELS:
             raise ValueError(f"Unknown panel {panel!r}. Panels: {', '.join(ANALYSIS_PANELS)}.")
@@ -174,9 +183,12 @@ def parse_cell(text: str) -> tuple[int, int | None] | None:
                          f" '{_MISSED_CELL_TEXT}', got {text!r}.") from None
 
 
-def list_analysis_datasets(dataset_contexts: T.Mapping[str, DatasetContext]) -> list[str]:
-    """List the datasets that have public labeled splits, which the Analysis page shows."""
-    return [name for name, c in dataset_contexts.items() if c.public_labeled_splits]
+def list_analysis_datasets(dataset_contexts: T.Mapping[str, DatasetContext],
+                           includes_private_splits: bool) -> list[str]:
+    """List the datasets that have analysis splits (`DatasetContext.list_analysis_splits`),
+    which the Analysis page shows."""
+    return [name for name, c in dataset_contexts.items()
+            if c.list_analysis_splits(includes_private_splits)]
 
 
 def list_compared_models(models: T.Iterable[ScoredModel],

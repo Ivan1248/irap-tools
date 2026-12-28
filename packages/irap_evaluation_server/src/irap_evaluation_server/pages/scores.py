@@ -10,7 +10,7 @@ import irap_evaluation as ie
 from fastapi import Request
 from nicegui import run, ui
 
-from ..accounts import can_see_class_scores
+from ..accounts import can_see_split_details
 from ..components.account_sessions import AccountSessions
 from ..components.attribute_filter import AttributeFilter, AttributeSubset
 from ..components.formatting import (
@@ -154,7 +154,7 @@ def register_scores_page(dataset_contexts: T.Mapping[str, DatasetContext],
             except ValueError as e:
                 show_view_error(str(e), SCORES_PAGE_PATH)
                 return
-            shows_class_counts = can_see_class_scores(
+            shows_class_counts = can_see_split_details(
                 account, dataset_contexts[view.dataset].is_private_split(view.split))
             await _create_scores(dataset_contexts, worker, shown_metrics, view,
                                  request.query_params.getlist(ATTRIBUTE_PARAMETER),

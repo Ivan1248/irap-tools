@@ -10,11 +10,11 @@ Users register and sign in with the links in the top bar. Each permission includ
 |---|---|
 | view | View and download, like visitors without an account. |
 | write | Upload, replace and delete files, create ensembles, add baselines, edit descriptions, names and training data, review labels, and see the action log. |
-| admin | Change permissions, remove accounts, grant [dataset downloads](deployment.md#dataset-downloads), change the [display settings](#display-settings), and see the per-class scores of [private splits](#private-splits). |
+| admin | Change permissions, remove accounts, grant [dataset downloads](deployment.md#dataset-downloads), change the [display settings](#display-settings), and see the per-class scores, the Analysis page and the images of [private splits](#private-splits). |
 | owner | [Update the server](deployment.md#updates), make other accounts owners, and change or remove the accounts of owners. |
 
 - The first account to register is an owner, and later ones can only view. There is always an owner.
-- A permission change applies at once, also to open pages.
+- A permission change applies at once, also to open pages. The exception is an open Analysis page of a private split: it keeps its data after the account stops being an admin, until it is reloaded, but no longer shows images.
 - A session lasts until 14 days after the browser's first visit.
 - Passwords cannot be changed. If a user loses one, an admin removes the account, and the user registers again.
 - If no owner can sign in, an administrator of the host can [make another account an owner](recovery.md#make-an-account-an-owner-without-the-app).
@@ -22,7 +22,7 @@ Users register and sign in with the links in the top bar. Each permission includ
 
 ## Private splits
 
-The labels and images of the private splits, by default `test` and `unlabeled_test`, are kept unseen. Models can be scored on them, and everyone sees the averaged and per-attribute scores and the number of labeled segments. The splits are not on the Analysis page, and only admins see per-class scores and class counts.
+The labels and images of the private splits, by default `test` and `unlabeled_test`, are only for admins. Models can be scored on them, and everyone sees the averaged and per-attribute scores and the number of labeled segments. Only admins see their per-class scores, class counts, images and Analysis page, and can review their labels there.
 
 Private splits must be whole split groups, e.g. `test` with `unlabeled_test`, so that the context frames of public segments are public too.
 

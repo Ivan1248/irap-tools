@@ -508,7 +508,7 @@ class _LabelCountColumn:
             that it does not change with the header.
         title: The tooltip of the header.
         reveals_classes: Whether the count reveals the class distribution, so that it is hidden
-            like the per-class scores (`accounts.can_see_class_scores`).
+            like the per-class scores (`accounts.can_see_split_details`).
     """
 
     key: str
@@ -631,7 +631,7 @@ def make_per_attribute_table_html(
             rows, for the attributes of the rows, or None if the rows are scored on different
             sets.
         shows_class_counts: Whether the label counts that reveal the class distribution are
-            shown (`accounts.can_see_class_scores`).
+            shown (`accounts.can_see_split_details`).
         comparisons: The comparisons with a reference method, or None.
         attribute_sort: The row sort of the attribute rows (`row_sorting`), '' for the order of
             the attribute subset.

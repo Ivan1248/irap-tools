@@ -4,7 +4,7 @@ import urllib.parse
 
 import irap_evaluation as ie
 import pytest
-from run_helpers import add_model, make_model, score_and_get_models
+from run_helpers import OTHER_SPLIT, add_model, make_model, score_and_get_models
 from synthetic_vietnam import DATASET, SPLIT
 
 from irap_evaluation_server.components.analysis_view import AnalysisView, resolve_view
@@ -38,7 +38,7 @@ def test_path_and_query_round_trip(dataset_contexts, panel):
     query = urllib.parse.parse_qs(urllib.parse.urlparse(path).query)
     assert query["attribute"] == ["Lane width", "Curvature"]
     parse = functools.partial(AnalysisView.from_query, dataset_contexts=dataset_contexts,
-                              defaults=ViewDefaults())
+                              defaults=ViewDefaults(), includes_private_splits=False)
     assert parse({k: v[0] for k, v in query.items()}) == view
     missed_view = dc.replace(view, cell=(1, None))
     query = urllib.parse.parse_qs(urllib.parse.urlparse(missed_view.to_path()).query)
@@ -47,11 +47,7 @@ def test_path_and_query_round_trip(dataset_contexts, panel):
     assert parse({}) == default_view
     # The set is named also if it is the default, which admins can change.
     assert default_view.to_path() == f"/analysis?dataset={DATASET}&split={SPLIT}&set=full"
-    # The private split cannot be the default of the page.
-    assert AnalysisView.from_query(
-        {}, dataset_contexts, ViewDefaults(split="test", evaluation_set=ie.REFERENCE_SET_NAME)
-    ) == AnalysisView(DATASET, SPLIT, ie.REFERENCE_SET_NAME)
-    for query, message in [({"split": "test"}, "not a public labeled split"),
+    for query, message in [({"split": "x"}, "not a labeled split"),
                            ({"set": "x"}, "Unknown evaluation set"),
                            ({"model": "x"}, "model number"), ({"cell": "1"}, "two indices"),
                            ({"cell": "1,x"}, "two indices"),
@@ -60,6 +56,18 @@ def test_path_and_query_round_trip(dataset_contexts, panel):
                            ({"reviewed": "x"}, "'reviewed' is 'shown'")]:
         with pytest.raises(ValueError, match=message):
             parse(query)
+
+
+def test_private_split_is_only_for_admins(two_split_contexts):
+    """Only an account that can see the private splits analyses them, also as the default."""
+    defaults = ViewDefaults(split=OTHER_SPLIT, evaluation_set=ie.REFERENCE_SET_NAME)
+    parse = functools.partial(AnalysisView.from_query, dataset_contexts=two_split_contexts)
+    assert parse({}, defaults=defaults, includes_private_splits=False) == AnalysisView(
+        DATASET, SPLIT, ie.REFERENCE_SET_NAME)
+    assert parse({}, defaults=defaults, includes_private_splits=True) == AnalysisView(
+        DATASET, OTHER_SPLIT, ie.REFERENCE_SET_NAME)
+    with pytest.raises(ValueError, match="private, which only admins can analyse"):
+        parse({"split": OTHER_SPLIT}, defaults=ViewDefaults(), includes_private_splits=False)
 
 
 def test_resolve_view_refuses_what_is_not_in_the_models(models, dataset_contexts):

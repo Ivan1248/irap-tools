@@ -1,8 +1,8 @@
 """The Analysis page: the outcomes of a model, or of two compared models, for one attribute on an
-evaluation set of a public labeled split (`datasets.DatasetContext.public_labeled_splits`), with
-the confusion matrix, the classes of all attributes (`class_analysis`), the review curve or the
-candidate
-labeling errors (`label_errors`), the map and the details of a segment (see
+evaluation set of a labeled split, private ones only for admins
+(`datasets.DatasetContext.list_analysis_splits`), with the confusion matrix, the classes of all
+attributes (`class_analysis`), the review curve or the candidate labeling errors
+(`label_errors`), the map and the details of a segment (see
 `prediction_analysis`) with the review of its label (`label_reviews`), and the endpoints of the
 segment image previews (`image_previews`) and of the label reviews of a split."""
 
@@ -19,7 +19,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse, Response
 from nicegui import app, run, ui
 
-from ..accounts import can_write
+from ..accounts import can_see_private_splits, can_see_split_details, can_write
 from ..archive import PREDICTIONS_SUFFIX
 from ..components.account_sessions import AccountSessions
 from ..components.analysis_html import (
@@ -165,19 +165,24 @@ def register_analysis_page(dataset_contexts: T.Mapping[str, DatasetContext],
     def get_segment_image(dataset: str, segment_id: str) -> Response:
         # A sync endpoint runs in a thread, so that a preview is made off the event loop.
         context = dataset_contexts.get(dataset)
+        split = None if context is None else context.find_segment_split(segment_id)
         path = (context.find_segment_image(segment_id)
-                if context is not None and context.is_public_segment(segment_id) else None)
+                if split is not None and can_see_split_details(sessions.get_account(),
+                                                               context.is_private_split(split))
+                else None)
         if path is None:  # Also for a private segment, so that its existence is not revealed.
             raise HTTPException(status_code=404, detail=f"No image of segment {segment_id!r}.")
+        # 'private', since the images of the private splits are only for admins.
         return Response(make_image_preview(path), media_type="image/jpeg",
-                        headers={"Cache-Control": "max-age=86400"})
+                        headers={"Cache-Control": "private, max-age=86400"})
 
     @app.get(LABEL_REVIEWS_DOWNLOAD_PATH)
     def download_label_reviews(dataset: str, split: str) -> FileResponse:
         context = dataset_contexts.get(dataset)
-        if context is None or split not in context.public_labeled_splits:
-            raise HTTPException(status_code=404,
-                                detail=f"{dataset}/{split} is not a public labeled split.")
+        if context is None or split not in context.list_analysis_splits(
+                can_see_private_splits(sessions.get_account())):
+            raise HTTPException(status_code=404, detail=f"{dataset}/{split} is not a labeled"
+                                                        f" split that you can analyse.")
         full_set = context.get_shared_evaluation_sets(split)[ie.FULL_SET_NAME]
         try:
             predictions = make_review_predictions(label_reviews.get_reviews(dataset),
@@ -192,16 +197,19 @@ def register_analysis_page(dataset_contexts: T.Mapping[str, DatasetContext],
 
     @ui.page(ANALYSIS_PAGE_PATH, title="Analysis · iRAP evaluation")
     async def analysis_page(request: Request) -> None:
-        with create_page_frame(ANALYSIS_PAGE_PATH, sessions.get_account(), fills_window=True):
+        account = sessions.get_account()
+        includes_private_splits = can_see_private_splits(account)
+        with create_page_frame(ANALYSIS_PAGE_PATH, account, fills_window=True):
             try:
                 view = AnalysisView.from_query(request.query_params, dataset_contexts,
-                                               display_settings.get_view_defaults())
+                                               display_settings.get_view_defaults(),
+                                               includes_private_splits)
             except ValueError as e:
                 with _create_side_panel_without_map():
                     show_view_error(str(e), ANALYSIS_PAGE_PATH)
                 return
             await _create_analysis(dataset_contexts, worker, predictions_cache, label_reviews,
-                                   sessions, map_error, view,
+                                   sessions, map_error, view, includes_private_splits,
                                    request.query_params.getlist(ATTRIBUTE_PARAMETER),
                                    display_settings.get_shown_metrics().main_name)
 
@@ -231,22 +239,36 @@ def _open_changed_view(context: DatasetContext, view: AnalysisView,
     ui.navigate.to(changed.to_path(attribute_query))
 
 
-def _create_view_controls(context: DatasetContext, analysis_datasets: T.Sequence[str],
+@dc.dataclass(frozen=True)
+class _AnalysisChoices:
+    """The datasets and the splits of a dataset that an account can analyse
+    (`analysis_view.list_analysis_datasets`, `DatasetContext.list_analysis_splits`), the options
+    of the Dataset and Split selects."""
+
+    datasets: list[str]
+    splits: tuple[str, ...]
+
+    @classmethod
+    def of(cls, dataset_contexts: T.Mapping[str, DatasetContext], dataset: str,
+           includes_private_splits: bool) -> T.Self:
+        return cls(list_analysis_datasets(dataset_contexts, includes_private_splits),
+                   dataset_contexts[dataset].list_analysis_splits(includes_private_splits))
+
+
+def _create_view_controls(context: DatasetContext, choices: _AnalysisChoices,
                           view: AnalysisView, set_to_num_segments: T.Mapping[str, int],
                           open_view: T.Callable[..., None]) -> None:
     """Create the selects of the dataset, the split and the evaluation set.
 
     Args:
-        analysis_datasets: The options of the Dataset select.
         set_to_num_segments: `DatasetContext.count_shared_evaluation_set_segments` of the split.
         open_view: Opens the page of the changed view, given the changes as keyword arguments
             (see `_open_changed_view`).
     """
     with ui.element("div").classes("analysis-view-controls"):
-        create_native_select("Dataset", {n: n for n in analysis_datasets}, view.dataset,
+        create_native_select("Dataset", {n: n for n in choices.datasets}, view.dataset,
                              lambda v: open_view(dataset=v))
-        create_native_select("Split", make_split_options(context.public_labeled_splits,
-                                                         context.metadata.splits),
+        create_native_select("Split", make_split_options(choices.splits, context.metadata.splits),
                              view.split, lambda v: open_view(split=v))
         create_native_select("Evaluation set", make_evaluation_set_options(set_to_num_segments),
                              view.evaluation_set, lambda v: open_view(evaluation_set=v))
@@ -350,14 +372,18 @@ async def _create_analysis(dataset_contexts: T.Mapping[str, DatasetContext],
                            worker: ScoringWorker, predictions_cache: AlignedPredictionsCache,
                            label_reviews: LabelReviewStore, sessions: AccountSessions,
                            map_error: str | None, view: AnalysisView,
-                           attribute_query: T.Sequence[str], ranking_metric: str) -> None:
+                           includes_private_splits: bool, attribute_query: T.Sequence[str],
+                           ranking_metric: str) -> None:
     """Load the models of the view, resolve the view (`resolve_view`), and create the page.
 
     Args:
+        includes_private_splits: Whether the account can analyse the private splits
+            (`accounts.can_see_private_splits`).
         ranking_metric: The metric that orders the models, the main metric
             (`method_ranking.ShownMetrics.main_name`).
     """
     context = dataset_contexts[view.dataset]
+    choices = _AnalysisChoices.of(dataset_contexts, view.dataset, includes_private_splits)
     client = ui.context.client
     loading_label = ui.label("Loading predictions…").classes("muted p-3")
 
@@ -373,7 +399,7 @@ async def _create_analysis(dataset_contexts: T.Mapping[str, DatasetContext],
                                     evaluation_set=view.evaluation_set).to_path()
         with _create_side_panel_without_map():
             _create_view_controls(
-                context, list_analysis_datasets(dataset_contexts), view, set_to_num_segments,
+                context, choices, view, set_to_num_segments,
                 functools.partial(_open_changed_view, context, view, attribute_query))
             ui.label(message).classes("error")
             if offers_default_view and view.to_path(attribute_query) != default_path:
@@ -420,7 +446,7 @@ async def _create_analysis(dataset_contexts: T.Mapping[str, DatasetContext],
     loading_label.delete()
     _AnalysisPage(context, worker, predictions_cache, label_reviews, sessions, resolved.view,
                   models, ranking_metric, points, model_a, model_b).create(
-        list_analysis_datasets(dataset_contexts), set_to_num_segments, map_error, attribute_query)
+        choices, set_to_num_segments, map_error, attribute_query)
 
 
 @dc.dataclass(frozen=True)
@@ -504,12 +530,11 @@ class _AnalysisPage:
         return [(role, m) for role, m in (("A", self.model_a), ("B", self.model_b))
                 if m is not None]
 
-    def create(self, analysis_datasets: T.Sequence[str], set_to_num_segments: T.Mapping[str, int],
+    def create(self, choices: _AnalysisChoices, set_to_num_segments: T.Mapping[str, int],
                map_error: str | None, attribute_query: T.Sequence[str]) -> None:
         """Create the page content and show the view.
 
         Args:
-            analysis_datasets: The options of the Dataset select.
             set_to_num_segments: See `_create_view_controls`.
             map_error: See `register_analysis_page`.
             attribute_query: The attribute subset of the URL.
@@ -517,7 +542,7 @@ class _AnalysisPage:
         with ui.splitter(value=_SIDE_PANEL_WIDTH_PX, limits=(320, 900)).props("unit=px").classes(
                 "w-full h-full") as outer:
             with outer.before, ui.element("div").classes("analysis-side"):
-                self._create_side_panel(analysis_datasets, set_to_num_segments, attribute_query)
+                self._create_side_panel(choices, set_to_num_segments, attribute_query)
             with outer.after, ui.splitter(value=_IMAGE_COLUMN_WIDTH_PX, limits=(200, 1200)).props(
                     "unit=px").classes("w-full h-full") as inner:
                 with inner.before:
@@ -527,12 +552,12 @@ class _AnalysisPage:
         self._update_outcomes()
         self._update_map_selected()
 
-    def _create_side_panel(self, analysis_datasets: T.Sequence[str],
+    def _create_side_panel(self, choices: _AnalysisChoices,
                            set_to_num_segments: T.Mapping[str, int],
                            attribute_query: T.Sequence[str]) -> None:
         """Create the controls, the confusion matrix and the segments of a cell."""
         _create_view_controls(
-            self.context, analysis_datasets, self.view, set_to_num_segments,
+            self.context, choices, self.view, set_to_num_segments,
             lambda **changes: _open_changed_view(self.context, self.view,
                                                  self.attribute_filter.subset.to_query(),
                                                  **changes))

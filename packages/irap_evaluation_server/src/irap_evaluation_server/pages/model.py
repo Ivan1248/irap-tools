@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from nicegui import app, ui
 from starlette.background import BackgroundTask
 
-from ..accounts import Account, can_see_class_scores, can_write
+from ..accounts import Account, can_see_private_splits, can_see_split_details, can_write
 from ..archive import (
     ADDING_ACTION_KINDS,
     ARCHIVE_SUFFIX,
@@ -408,9 +408,10 @@ class _ModelPage:
         split_use = submission.model_info.get_split_use(submission.split)
         if (explanation := ie.explain_split_use(split_use, submission.split)) is not None:
             ui.label(explanation).classes("error" if split_use == "training" else "muted")
-        is_analysed = submission.split in context.public_labeled_splits
-        shows_class_scores = can_see_class_scores(self.account,
-                                                  context.is_private_split(submission.split))
+        is_analysed = submission.split in context.list_analysis_splits(
+            can_see_private_splits(self.account))
+        shows_class_scores = can_see_split_details(self.account,
+                                                   context.is_private_split(submission.split))
         model_compatible_set = scorings.current[submission.id].model_compatible_set
         for name, [model] in shown.set_to_models.items():
             ui.label(format_evaluation_set_title(name, format_context_window(
@@ -580,8 +581,8 @@ def register_model_page(archive: ModelArchive,
             raise HTTPException(status_code=404, detail=f"File #{submission_id} has no"
                                                         f" scores on the {evaluation_set} set.")
         report = set_report_training_data(report, submission)
-        if not can_see_class_scores(sessions.get_account(),
-                                    context.is_private_split(submission.split)):
+        if not can_see_split_details(sessions.get_account(),
+                                     context.is_private_split(submission.split)):
             report = remove_class_scores(report)
         file_name = make_label_file_name(
             submission.label, f".{submission.split}.{evaluation_set}.scores.json")

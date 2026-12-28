@@ -87,9 +87,9 @@ class DatasetContext:
         return tuple(self.metadata.splits)
 
     def is_private_split(self, split: str) -> bool:
-        """Return whether the labels and images of a split are kept unseen, e.g. of test.
-        Everyone sees its per-attribute and averaged scores, but only admins its per-class
-        scores. It is not on the Analysis page, and its images are not served."""
+        """Return whether the labels and images of a split are kept from all but admins, e.g. of
+        test. Everyone sees its per-attribute and averaged scores, but only admins its per-class
+        scores, its Analysis page and its images (`accounts.can_see_private_splits`)."""
         return split in self.private_splits
 
     @property
@@ -97,21 +97,20 @@ class DatasetContext:
         """The splits that have labels, all but the unlabeled splits."""
         return tuple(s for s in self.metadata.splits if not is_unlabeled_split(s))
 
-    @property
-    def public_labeled_splits(self) -> tuple[str, ...]:
-        """The splits of the Analysis page: those that are public and have labels."""
-        return tuple(s for s in self.labeled_splits if not self.is_private_split(s))
+    def list_analysis_splits(self, includes_private: bool) -> tuple[str, ...]:
+        """List the splits of the Analysis page: those that have labels, without the private ones
+        unless `includes_private`."""
+        return tuple(s for s in self.labeled_splits
+                     if includes_private or not self.is_private_split(s))
 
     @functools.cached_property
     def _segment_id_to_split(self) -> dict[str, str]:
         return {segment_id: split for split, segment_ids in self.metadata.splits.items()
                 for segment_id in segment_ids}
 
-    def is_public_segment(self, segment_id: str) -> bool:
-        """Return whether a segment is in a split that is not private. A segment in no split is
-        not public."""
-        split = self._segment_id_to_split.get(segment_id)
-        return split is not None and not self.is_private_split(split)
+    def find_segment_split(self, segment_id: str) -> str | None:
+        """Return the split of a segment, None if it is in no split."""
+        return self._segment_id_to_split.get(segment_id)
 
     def _check_split(self, split: str) -> None:
         """Raise a ValueError if the dataset has no such split."""

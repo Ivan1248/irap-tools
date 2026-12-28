@@ -1,5 +1,4 @@
 import concurrent.futures
-import dataclasses as dc
 import json
 import time
 
@@ -51,20 +50,19 @@ def test_load_dataset_contexts_checks_the_private_splits(dataset_dir):
                                                       private_splits=("test",))})
 
 
-def test_private_and_public_labeled_splits(two_split_contexts):
+def test_private_and_analysis_splits(two_split_contexts):
     context = two_split_contexts[DATASET]  # SPLIT and OTHER_SPLIT, which is 'test'.
     assert context.private_splits == (OTHER_SPLIT,)
     assert context.is_private_split(OTHER_SPLIT) and not context.is_private_split(SPLIT)
-    assert context.public_labeled_splits == (SPLIT,)
+    assert context.list_analysis_splits(includes_private=False) == (SPLIT,)
+    assert context.list_analysis_splits(includes_private=True) == (SPLIT, OTHER_SPLIT)
 
 
-def test_public_segments(split_boundary_contexts):
+def test_find_segment_split(split_boundary_contexts):
     context = split_boundary_contexts[DATASET]  # '0001' in 'train', the others in SPLIT.
-    assert context.is_public_segment("0001") and context.is_public_segment("0002")
-    assert not context.is_public_segment("no such segment")
-    private_context = dc.replace(context, private_splits=("train",))
-    assert not private_context.is_public_segment("0001")
-    assert private_context.is_public_segment("0002")
+    assert context.find_segment_split("0001") == "train"
+    assert context.find_segment_split("0002") == SPLIT
+    assert context.find_segment_split("no such segment") is None
 
 
 def test_unlabeled_split_is_not_scored(dataset_dir):

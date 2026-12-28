@@ -48,8 +48,8 @@ SCORES_DOWNLOAD_PATH = "/api/submissions/{submission_id}/scores/{evaluation_set}
 #: A coding table that a Model page prepared, which can be downloaded once.
 CODING_TABLE_DOWNLOAD_PATH = "/api/coding-tables/{token}"
 SEGMENT_IMAGE_PATH = "/api/datasets/{dataset}/images/{segment_id}"
-#: The corrections of the labels of a public labeled split as a prediction file
-#: (`label_reviews.make_review_predictions`).
+#: The corrections of the labels of a labeled split as a prediction file
+#: (`label_reviews.make_review_predictions`), of a private split only for admins.
 LABEL_REVIEWS_DOWNLOAD_PATH = "/api/datasets/{dataset}/label-reviews/{split}.predictions.parquet"
 #: Caddy asks it whether to serve a dataset download (`download_catalog`). Caddy answers 404 to
 #: requests of it from outside.
