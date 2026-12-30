@@ -244,13 +244,13 @@ class ModelReviewCurve:
 
     Attributes:
         role: 'A' or 'B'.
-        curve: Of the attribute, without batch dimensions, None for hard predictions.
+        curve: Of the attribute.
         manual_review_proportion: The model's `irap_evaluation.MANUAL_REVIEW_PROPORTION_METRIC`
             of the attribute, None if the model lacks it or it is undefined.
     """
 
     role: str
-    curve: ie.ReviewCurve | None
+    curve: ie.ReviewCurvePoints
     manual_review_proportion: float | None
 
 
@@ -280,8 +280,8 @@ def _make_chart_axes_html() -> str:
 
 
 def _make_model_lines_html(model_curve: ModelReviewCurve) -> str:
-    """Make the lines of mF1 and accuracy of a model with a curve, and the point where mF1
-    reaches the target."""
+    """Make the lines of mF1 and accuracy of a model, and the point where mF1 reaches the
+    target."""
     color = f"rgb{_ROLE_COLORS[model_curve.role]}"
     parts = []
     curve = model_curve.curve
@@ -330,21 +330,18 @@ def make_review_curve_html(model_curves: T.Sequence[ModelReviewCurve]) -> str:
     """Make the chart of the review curves of models for one attribute: mF1 and accuracy
     against the proportion of the segments that are reviewed
     (`irap_evaluation.compute_review_curve`), with the point where mF1 reaches the target of the
-    manual review proportion. A model with hard predictions gets a note instead of a curve.
+    manual review proportion.
 
     Args:
         model_curves: Of the models of the page, e.g. A and B.
     """
-    with_curve = [c for c in model_curves if c.curve is not None]
-    notes = "".join(f'<div class="muted">Model {c.role}: no review curve, since its predictions'
-                    f" are hard.</div>" for c in model_curves if c.curve is None)
-    if not with_curve:
-        return f'<div class="review-curve">{notes}</div>'
+    if not model_curves:
+        return '<div class="review-curve"></div>'
     metric_name = ie.MANUAL_REVIEW_PROPORTION_METRIC
     legend = "".join(
         f'<span>{_make_line_key_html("macro-f1", f"rgb{_ROLE_COLORS[c.role]}")}Model {c.role}'
         f" ({metric_name} = {format_optional_metric_value(c.manual_review_proportion, 3)})</span>"
-        for c in with_curve)
+        for c in model_curves)
     legend += (f'<span class="muted">{_make_line_key_html("macro-f1", "currentColor")}mF1'
                f' {_make_line_key_html("accuracy", "currentColor")}accuracy</span>')
     description = html.escape(ie.describe_metric(metric_name))
@@ -353,8 +350,8 @@ def make_review_curve_html(model_curves: T.Sequence[ModelReviewCurve]) -> str:
             f'<svg class="chart" viewBox="0 0 {_VIEW_BOX_WIDTH} {_VIEW_BOX_HEIGHT}"'
             f' style="--view-box-width: {_VIEW_BOX_WIDTH}" role="img"'
             f' aria-label="mF1 and accuracy against the proportion of the segments reviewed">'
-            f'{_make_chart_axes_html()}{"".join(map(_make_model_lines_html, with_curve))}'
-            f"{_make_tooltip_strips_html(with_curve)}</svg>{notes}</div>")
+            f'{_make_chart_axes_html()}{"".join(map(_make_model_lines_html, model_curves))}'
+            f"{_make_tooltip_strips_html(model_curves)}</svg></div>")
 
 
 # Labeling errors ##################################################################################

@@ -314,29 +314,25 @@ def _create_model_details_link(model: LoadedModel) -> None:
 
 def _get_manual_review_proportion(scored_model: ScoredModel, attribute: str) -> float | None:
     """Return the manual review proportion (`irap_evaluation.MANUAL_REVIEW_PROPORTION_METRIC`) of
-    a model for an attribute, None if the model lacks it, e.g. for hard predictions, or it is
-    undefined."""
+    a model for an attribute, None if the model lacks it or it is undefined."""
     per_attribute = scored_model.scores.metrics.per_attribute
     value = per_attribute.get(ie.MANUAL_REVIEW_PROPORTION_METRIC, {}).get(attribute)
     return None if value is None or math.isnan(value) else value
 
 
-def _parse_review_curve(document: T.Mapping[str, T.Sequence[float]] | None
-                        ) -> ie.ReviewCurve | None:
+def _parse_review_curve(document: T.Mapping[str, T.Sequence[float]]) -> ie.ReviewCurvePoints:
     """Parse `review_curve` of an attribute's entry of `classes` in an
-    `evaluation_report.to_json_dict` document, None for hard predictions."""
-    if document is None:
-        return None
-    return ie.ReviewCurve(**{name: np.array(values, dtype=np.float64)
-                             for name, values in document.items()})
+    `evaluation_report.to_json_dict` document."""
+    return ie.ReviewCurvePoints(**{name: np.array(values, dtype=np.float64)
+                                   for name, values in document.items()})
 
 
 def _describe_attribute_scores(role_models: T.Sequence[tuple[str, ScoredModel]],
                                attribute: str) -> str:
     """Describe the scores of models for one attribute, e.g. 'mF1=.512 vs .498 · MRP90=.640 vs
     .702 · 3 vs 0 invalid', with '(not predicted by B)' if a model lacks the attribute. The manual
-    review proportion is left out if no model has it, e.g. for hard predictions, and the invalid
-    predictions if no model has any.
+    review proportion is left out if no model has it, and the invalid predictions if no model has
+    any.
 
     Args:
         role_models: (role, model), e.g. ("A", model A), in the order of their scores.

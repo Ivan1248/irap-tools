@@ -7,6 +7,7 @@ from irap_evaluation.metric_names import (
     AttributeAggregation,
     ClassCondition,
     add_per_attribute_metric_names,
+    can_compute_metric,
     describe_metric,
     get_attribute_aggregate_name,
     get_attribute_average_name,
@@ -184,7 +185,9 @@ def test_manual_review_proportions_of_any_target(name, target):
     parsed = parse_metric_name(name)
     assert parse_review_target(parsed.base) == target
     assert parsed.generic_base == "MRP<NN>"
-    assert parsed.needs_distributions and is_lower_better(name)
+    # Hard predictions have it too, reviewed in random order.
+    assert not parsed.needs_distributions and is_lower_better(name)
+    assert can_compute_metric(name, "hard")
     assert f"to reach {target:g}" in describe_metric(name)
     assert parse_review_target("mF1") is None
 

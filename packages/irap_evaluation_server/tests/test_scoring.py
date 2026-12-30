@@ -79,7 +79,8 @@ def test_the_added_metrics_are_scored_and_resampled(archive, dataset_contexts, s
                        for m in score_and_get_models(worker, [s.id for s in submissions])}
     for method_name, expected in [
             ("probs", ADDED_AGGREGATE_METRIC_NAMES),
-            ("hard", ("amF1_lp", "amP_lp", "amR_lp", "amF1_supp100", "totnc_{R>0}", "aminR"))]:
+            # Hard predictions have the manual review proportion, reviewed in random order.
+            ("hard", [n for n in ADDED_AGGREGATE_METRIC_NAMES if n != "aECE"])]:
         model = method_to_model[method_name]
         metrics = model.scores.metrics
         assert ([n for n in ADDED_AGGREGATE_METRIC_NAMES if n in metrics.aggregates]

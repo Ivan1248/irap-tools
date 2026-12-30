@@ -432,22 +432,22 @@ def test_tables_of_attribute_totals():
     assert "totnc<sub>R&gt;0</sub> ▾" in method_table
 
 
-def test_only_models_with_distributions_have_the_manual_review_proportion(
+def test_models_without_distributions_have_the_manual_review_proportion(
         archive, dataset_contexts, worker):
     submissions = [
         add_model(archive, dataset_contexts, make_model(dataset_contexts, "probs")),
         add_model(archive, dataset_contexts, make_model(dataset_contexts, "hard", is_hard=True))]
     method_to_model = {m.submission.model.method_name: m
                        for m in score_and_get_models(worker, [s.id for s in submissions])}
-    for method_name, has_manual_review_proportion in (("probs", True), ("hard", False)):
+    # Hard predictions are reviewed in random order.
+    for method_name in ("probs", "hard"):
         model = method_to_model[method_name]
         scores = compute_method_scores(method_name, [model], model.scores.attributes)
-        assert ("aMRP90" in scores.metrics.aggregates) == has_manual_review_proportion
+        assert "aMRP90" in scores.metrics.aggregates
         resamples = worker.get_method_resamples(scores, MODEL_SCORES_METRIC_NAMES)
-        assert ("MRP90" in resamples.per_attribute) == has_manual_review_proportion
-        # The tables of a hard model have no row and no column of the manual review proportion.
+        assert "MRP90" in resamples.per_attribute
         tables_html = make_model_scores_html(scores, resamples, 0.95, ShownMetrics.from_choices({}))
-        assert ("MRP90" in tables_html) == has_manual_review_proportion
+        assert "MRP90" in tables_html
 
 
 def test_method_submitters_are_in_the_order_of_their_first_upload():

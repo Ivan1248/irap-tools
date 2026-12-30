@@ -731,7 +731,7 @@ def _make_attribute_scores_table_html(scores: MethodScores, resamples: RowResamp
         confidence: The confidence of the intervals.
         metric_names: The metrics of the columns, of `method_ranking.ATTRIBUTE_TABLE_METRIC_NAMES`,
             e.g. the shown ones (`ShownMetrics.attribute_table_names`). Those that the scores
-            lack, e.g. the manual review proportion of hard predictions, get no column.
+            lack, e.g. the NLL of hard predictions, get no column.
         attribute_sort: The row sort of the attribute rows (`row_sorting`), '' for the order of
             the attribute subset.
 

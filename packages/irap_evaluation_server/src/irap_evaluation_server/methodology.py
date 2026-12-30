@@ -146,8 +146,8 @@ def _make_attributes_markdown() -> str:
   - In metrics of predicted classes, an invalid prediction counts as the attribute's first class
     (in dataset class order).
   - In metrics of predicted distributions (such as NLL, Brier and ECE, and in the confidences of
-    {ie.MANUAL_REVIEW_PROPORTION_METRIC}), it counts as the uniform distribution ($1/C$ for $C$
-    classes, giving $\ln C$ for NLL and $1 - 1/C$ for Brier).
+    {ie.MANUAL_REVIEW_PROPORTION_METRIC} for files with probabilities), it counts as the uniform
+    distribution ($1/C$ for $C$ classes, giving $\ln C$ for NLL and $1 - 1/C$ for Brier).
 - If a file omits an entire attribute, all of its segments count as invalid for
   that attribute, so that every model is scored on the same set of attributes, and leaving out an
   attribute does not remove it from the attribute averages.
@@ -160,12 +160,19 @@ def _make_manual_review_proportion_markdown() -> str:
 **Manual review proportion (`{name}`)**: the fraction of labeled segments that have to be
 reviewed, least confident first, for mF1 to reach {target} (`0` if already reached). A reviewed
 prediction is replaced by its label. Confidence is the predicted probability of the predicted class
-($1/C$ for invalid predictions). The target is mF1, not accuracy, since accuracy can be high while
-rare classes are wrong.
+(for files with probabilities, $1/C$ for invalid predictions). The target is mF1, not accuracy,
+since accuracy can be high while rare classes are wrong.
 
-The review is simulated in {ie.NUM_CONFIDENCE_BINS} groups of about equal size, so `{name}`
-differs from its value for a review in the exact order by at most the fraction of segments in one
-group.
+The review is simulated in {ie.NUM_CONFIDENCE_BINS} groups of about equal size. Within a group,
+the segments are reviewed in random order, and mF1 is computed from the expected numbers of correct
+and wrong predictions of each class. So `{name}` differs from its value for a review in the exact
+order by at most the fraction of segments in one group.
+
+Segments with equal confidences are in one group, and so are all segments of files without
+probabilities, which are reviewed in random order. Then `{name}` does not measure the
+confidences, only how the errors are distributed among the classes: for example, it is lower for a
+model that predicts only the most common class than for one that predicts classes at random in
+their proportions.
 
 The metric is related to selective classification, where low-confidence predictions are deferred
 to a person, and to its risk–coverage curves. Unlike the risk there, which is computed on the kept

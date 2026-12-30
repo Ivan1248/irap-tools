@@ -36,7 +36,7 @@ def test_json_report_has_no_nan(reference_set, predictions):
     json.dumps(report, allow_nan=False)
 
 
-def test_json_report_has_the_review_curve_of_distributions(reference_set, predictions):
+def test_json_report_has_the_review_curve(reference_set, predictions):
     report = to_json_dict(evaluate_predictions(predictions, reference_set))
     curve = report["classes"]["Lane width"]["review_curve"]
     assert curve["review_proportions"][0] == 0 and curve["review_proportions"][-1] == 1
@@ -45,7 +45,10 @@ def test_json_report_has_the_review_curve_of_distributions(reference_set, predic
     assert curve["macro_f1"][-1] == 1 and curve["accuracy"][-1] == 1
     hard_report = to_json_dict(evaluate_predictions(to_hard_predictions(predictions),
                                                     reference_set))
-    assert hard_report["classes"]["Lane width"]["review_curve"] is None
+    hard_curve = hard_report["classes"]["Lane width"]["review_curve"]
+    assert hard_curve["macro_f1"][0] == pytest.approx(
+        hard_report["metrics"]["per_attribute"]["mF1"]["Lane width"])
+    assert hard_curve["macro_f1"][-1] == 1 and len(hard_curve["macro_f1"]) > 2
 
 
 def test_per_attribute_tables_need_per_attribute_metrics(reference_set, predictions):

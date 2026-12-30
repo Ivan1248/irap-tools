@@ -19,7 +19,7 @@ from ..evaluation import (
 from ..file_names import to_valid_file_name
 from ..methods import compute_method_metrics, group_models_by_method
 from ..metric_names import CLASS_AUROC_METRIC, AttributeAggregation, parse_metric_name
-from ..metrics import MetricValues, map_metric_values
+from ..metrics import MetricValues, map_metric_values, sample_review_curve
 from ..prediction_io import make_model_file_name
 from ..predictions import ModelInfo
 
@@ -152,19 +152,19 @@ REVIEW_CURVE_TABLE_COLUMNS = ("model", "method", "seed", "dataset", "split", "ev
 
 def to_review_curve_table(results: T.Iterable[EvaluationResult]) -> pd.DataFrame:
     """Make a table with one row per point of the review curve (`metrics.ReviewCurve`) of each
-    attribute of each result of `probs` predictions, with mF1 over the labeled classes
-    (`compute_review_curves`). `point` is the index of the point, from 0, before the review, to
-    `metrics.NUM_CONFIDENCE_BINS`, after the review of every segment. Results of hard
-    predictions have no rows."""
+    attribute of each result, with mF1 over the labeled classes (`compute_review_curves`), at the
+    points of `metrics.sample_review_curve`. `point` is the index of the point, from 0, before the
+    review, to the last, after the review of every segment."""
     def to_rows(result: EvaluationResult) -> T.Iterator[dict[str, T.Any]]:
         common = _get_identifying_columns(result)
         for attr, curve in compute_review_curves(result).items():
+            points = sample_review_curve(curve)
             for point, (proportion, macro_f1, accuracy) in enumerate(zip(
-                    curve.review_proportions, curve.macro_f1, curve.accuracy)):
+                    points.review_proportions, points.macro_f1, points.accuracy)):
                 yield dict(common, attribute=attr, point=point, review_proportion=proportion,
                            macro_f1=macro_f1, accuracy=accuracy)
 
-    return pd.DataFrame([row for r in results if r.output_kind == "probs" for row in to_rows(r)],
+    return pd.DataFrame([row for r in results for row in to_rows(r)],
                         columns=list(REVIEW_CURVE_TABLE_COLUMNS))
 
 
@@ -274,19 +274,17 @@ def _to_json_value(value: T.Any) -> T.Any:
 def to_json_dict(result: EvaluationResult) -> dict[str, T.Any]:
     """Convert a result to a JSON-compatible document, including, for each attribute (`classes`),
     its per-class scores, its confusion matrix (rows = ground truth) in the order of `irap_codes`,
-    and its review curve (`metrics.ReviewCurve`, None for hard predictions).
+    and its review curve (`metrics.ReviewCurvePoints` of `metrics.sample_review_curve`).
 
     Undefined values (NaN, e.g. the MCC of an attribute with one class) are None."""
     evaluation_set = result.evaluation_set
-    is_probabilistic = result.output_kind == "probs"
     attr_to_class_metrics = compute_class_metrics(
         result, ["supp", "P", "R", "F1", "J", CLASS_AUROC_METRIC])
-    attr_to_review_curve = (compute_review_curves(result) if is_probabilistic
-                            else dict.fromkeys(result.attributes))
+    attr_to_review_curve = compute_review_curves(result)
 
     def get_class_report(attr: str) -> dict[str, T.Any]:
         class_metrics = attr_to_class_metrics[attr]
-        review_curve = attr_to_review_curve[attr]
+        review_curve_points = sample_review_curve(attr_to_review_curve[attr])
         return {"irap_codes": list(class_metrics.irap_codes),
                 "values": list(class_metrics.values),
                 "support": class_metrics.metrics["supp"].tolist(),
@@ -296,8 +294,8 @@ def to_json_dict(result: EvaluationResult) -> dict[str, T.Any]:
                 "informedness": class_metrics.metrics["J"].tolist(),
                 "auroc": class_metrics.metrics[CLASS_AUROC_METRIC].tolist(),
                 "confusion_matrix": class_metrics.confusion_matrix.tolist(),
-                "review_curve": None if review_curve is None else {
-                    name: values.tolist() for name, values in dc.asdict(review_curve).items()}}
+                "review_curve": {name: values.tolist() for name, values
+                                 in dc.asdict(review_curve_points).items()}}
 
     return _to_json_value({
         "model": result.model.to_json_dict(),
@@ -405,9 +403,9 @@ def write_evaluation_reports(
         table_metrics: The metrics of the per-attribute tables, e.g. 'mF1'.
         method_average_tables: (dataset, split, evaluation set name) -> a
             `to_method_average_table`, written as `method_averages_<key>.csv`.
-        write_review_curves: Whether to write the review curves of the results of `probs`
-            predictions (`to_review_curve_table`) as `review_curves_<key>.csv`, one file per
-            evaluation set with such results.
+        write_review_curves: Whether to write the review curves of the results
+            (`to_review_curve_table`) as `review_curves_<key>.csv`, one file per evaluation
+            set.
 
     Returns:
         The written files.
@@ -415,8 +413,7 @@ def write_evaluation_reports(
     Raises:
         ValueError: If several models map to one directory (see `check_model_dir_names`), two files
             map to one path, e.g. for evaluation sets named 'a b' and 'a_b', a table cannot be
-            made (see `to_per_attribute_table` and `to_average_table`), or
-            `write_review_curves` is True but no result is of `probs` predictions.
+            made (see `to_per_attribute_table` and `to_average_table`).
     """
     check_model_dir_names(r.model for r in results)
     out_dir = Path(out_dir)
@@ -431,9 +428,6 @@ def write_evaluation_reports(
                     for key, table in (method_average_tables or {}).items()]
     if write_review_curves:
         curve_table = to_review_curve_table(results)
-        if curve_table.empty:
-            raise ValueError("No result is of probs predictions, so there are no review curves"
-                             " to write.")
         table_files += [
             (out_dir / to_valid_file_name(f"review_curves_{'_'.join(key)}.csv"),
              table.set_index("model"))

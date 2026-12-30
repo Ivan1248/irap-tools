@@ -118,27 +118,28 @@ CONFUSION_MATRIX_METRICS = frozenset(
 NUM_CALIBRATION_BINS = 15
 #: Metrics computed from predicted distributions. `NLL` and `Brier` are means over examples,
 #: `cNLL` and `cBrier` per-class means, e.g. `mNLL` and `maxBrier` their aggregations over
-#: classes, and `ECE` the expected calibration error of the confidences.
+#: classes, and `ECE` the expected calibration error of the confidences. Hard predictions lack
+#: them.
 PROBABILISTIC_METRICS = frozenset(
     {"NLL", "Brier", "ECE", *_PROBABILISTIC_CLASS_METRICS.values(),
      *_PROBABILISTIC_AGGREGATE_METRICS})
 #: The metrics of a simulated review (`metrics.compute_review_curve`), the manual review
 #: proportions `MRP<NN>`: the fraction of the labeled examples that have to be reviewed, least
 #: confident first, for mF1 to reach the target NN %, an integer from 1 to 100, with mF1 over the
-#: class set of the name, e.g. `MRP80` and `MRP90_lp`. `GENERIC_MANUAL_REVIEW_PROPORTION` stands
-#: for all targets in the sets of base metrics, e.g. `KNOWN_BASE_METRICS` (see
+#: class set of the name, e.g. `MRP80` and `MRP90_lp`. Hard predictions have them too, with the
+#: examples reviewed in random order, as for equal confidences. `GENERIC_MANUAL_REVIEW_PROPORTION`
+#: stands for all targets in the sets of base metrics, e.g. `KNOWN_BASE_METRICS` (see
 #: `to_generic_base_name`).
 GENERIC_MANUAL_REVIEW_PROPORTION = "MRP<NN>"
 _MANUAL_REVIEW_PROPORTION_PATTERN = re.compile(r"MRP(100|[1-9][0-9]?)")
 #: The target of the manual review proportion that `evaluation.get_default_metric_names` adds.
 MANUAL_REVIEW_TARGET_MF1 = 0.9
 MANUAL_REVIEW_PROPORTION_METRIC = f"MRP{round(MANUAL_REVIEW_TARGET_MF1 * 100)}"
-#: Metrics computed from the confidences of predicted distributions.
+#: Metrics computed from the confidences of predicted distributions, or of hard predictions as
+#: if their confidences were equal.
 MANUAL_REVIEW_METRICS = frozenset({GENERIC_MANUAL_REVIEW_PROPORTION})
-#: Metrics that need predicted distributions, so hard predictions lack them.
-DISTRIBUTION_METRICS = PROBABILISTIC_METRICS | MANUAL_REVIEW_METRICS
 #: Metrics whose lower values are better.
-LOWER_IS_BETTER_METRICS = DISTRIBUTION_METRICS
+LOWER_IS_BETTER_METRICS = PROBABILISTIC_METRICS | MANUAL_REVIEW_METRICS
 #: Metrics that count classes.
 CLASS_COUNT_METRICS = frozenset({"nc"})
 #: Metrics over a selection of classes, which a support threshold and a class condition restrict.
@@ -149,8 +150,8 @@ CLASS_SELECTION_METRICS = frozenset(CLASS_AGGREGATE_METRICS) | CLASS_COUNT_METRI
 #: metrics are undefined for classes without examples.
 CLASS_SET_METRICS = (frozenset(_CONFUSION_MATRIX_AGGREGATE_METRICS) | CLASS_COUNT_METRICS
                      | MANUAL_REVIEW_METRICS)
-KNOWN_BASE_METRICS = (CONFUSION_MATRIX_METRICS | DISTRIBUTION_METRICS | WHOLE_SET_METRICS
-                      | CLASS_COUNT_METRICS)
+KNOWN_BASE_METRICS = (CONFUSION_MATRIX_METRICS | PROBABILISTIC_METRICS | MANUAL_REVIEW_METRICS
+                      | WHOLE_SET_METRICS | CLASS_COUNT_METRICS)
 #: Metrics that count something, so that neither higher nor lower values are better.
 COUNT_METRICS = frozenset({"n", "supp", *CLASS_COUNT_METRICS})
 #: Aggregations of a per-attribute metric over attributes, by the prefix of their names: 'a' the
@@ -250,9 +251,8 @@ class ParsedMetricName(T.NamedTuple):
     @property
     def needs_distributions(self) -> bool:
         """Whether the metric is computed from predicted distributions
-        (`DISTRIBUTION_METRICS`), so that hard predictions lack it."""
-        return not DISTRIBUTION_METRICS.isdisjoint(
-            map(to_generic_base_name, self.required_base_metrics))
+        (`PROBABILISTIC_METRICS`), so that hard predictions lack it."""
+        return not PROBABILISTIC_METRICS.isdisjoint(self.required_base_metrics)
 
     @property
     def is_of_whole_set(self) -> bool:

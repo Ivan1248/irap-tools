@@ -47,7 +47,9 @@ def _get_metrics_markdown(shown_metrics):
 def test_metrics_text_describes_the_shown_metrics():
     default = _get_metrics_markdown(ShownMetrics.from_choices({}))
     assert "attribute total" not in default and "Other subscripts" not in default
-    assert "NLL, Brier and MRP90 need probabilistic predictions." in default
+    # MRP90 is computed for files without probabilities too, which are reviewed in random order.
+    assert "NLL and Brier need probabilistic predictions." in default
+    assert "reviewed in random order" in default
     shown = _get_metrics_markdown(ShownMetrics.from_choices({"totnc_{R>0}": True, "aECE": True,
                                                              "aMRP90": False}))
     assert "An **attribute total**, with the prefix `tot`" in shown and "Other subscripts" in shown

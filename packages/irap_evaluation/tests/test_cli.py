@@ -12,6 +12,7 @@ import pytest
 
 from irap_data.metadata import MetaFiles, get_dataset_preset
 from irap_evaluation.file_names import to_valid_file_name
+from irap_evaluation.metrics import NUM_CONFIDENCE_BINS
 from irap_evaluation.prediction_io import (
     make_model_file_name,
     make_prediction_file_name,
@@ -483,30 +484,30 @@ def test_set_method_copies_the_files_with_the_new_method(metadata, tmp_path, cap
     assert main(["set-method", paths[0], "--method-name", " ", "-o", str(tmp_path / "y")]) == 1
 
 
-def test_evaluate_writes_the_review_curves(metadata_dir, metadata, tmp_path, capsys):
+def test_evaluate_writes_the_review_curves(metadata_dir, metadata, tmp_path):
     paths = _write_model_files(metadata, tmp_path)
     hard_path = tmp_path / "hard.predictions.parquet"
     write_predictions(hard_path, to_hard_predictions(make_predictions(
         metadata.vocabulary, list(metadata.splits[SPLIT]), name="hard", seed=2)))
     out = tmp_path / "results"
     assert main(["evaluate", str(metadata_dir), *paths, str(hard_path), "--out", str(out),
-                 "--write-review-curves"]) == 0
-    assert "No review curves of the hard predictions of ['hard']" in capsys.readouterr().out
-    assert main(["evaluate", str(metadata_dir), *paths, "--out", str(out),
                  "--write-review-curves", "--metric-names", "amF1", "aMRP80", "aMRP90"]) == 0
     table = pd.read_csv(out / f"review_curves_{DATASET}_{SPLIT}_reference.csv")
-    assert set(table["model"]) == {"a", "b"}
-    curve = table[(table["model"] == "a") & (table["attribute"] == "Lane width")]
-    assert curve["point"].tolist() == list(range(51))
-    assert curve["review_proportion"].iloc[0] == 0 and curve["review_proportion"].iloc[-1] == 1
-    assert (np.diff(curve["macro_f1"]) >= -1e-12).all()
+    assert set(table["model"]) == {"a", "b", "hard"}
+    model_to_curve = {
+        model: table[(table["model"] == model) & (table["attribute"] == "Lane width")]
+        for model in ("a", "hard")}
+    for curve in model_to_curve.values():
+        assert curve["point"].tolist() == list(range(len(curve)))
+        assert curve["review_proportion"].iloc[0] == 0
+        assert curve["review_proportion"].iloc[-1] == 1
+        assert (np.diff(curve["macro_f1"]) >= -1e-12).all()
+    # The segments of hard predictions are in one bin, which has points within it.
+    assert (np.diff(model_to_curve["hard"]["review_proportion"]).max()
+            <= 1 / NUM_CONFIDENCE_BINS + 1e-12)
     summary = pd.read_csv(out / "summary_long.csv")
     assert {"MRP80", "MRP90"} <= set(summary["metric"])
-    # Without probs files, there are no curves to write, which is refused before scoring.
-    assert main(["evaluate", str(metadata_dir), str(hard_path), "--out", str(tmp_path / "r2"),
-                 "--write-review-curves"]) == 1
-    assert "which have no review curves" in capsys.readouterr().err
-    assert not (tmp_path / "r2").exists()
+    assert summary[summary["model"] == "hard"]["metric"].isin(["MRP80", "MRP90"]).any()
 
 
 def test_evaluate_refuses_bootstrap_intervals_of_aurocs(metadata_dir, metadata, tmp_path,

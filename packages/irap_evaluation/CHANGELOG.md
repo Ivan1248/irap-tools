@@ -5,10 +5,15 @@
 Requires the unreleased irap_data.
 
 ### Breaking changes
+- **The manual review proportion `MRP<NN>` reviews the segments of a confidence bin in random order**, so it changes for every `probs` file, most for equal confidences.
+- **`hard` files have `MRP<NN>` and review curves**, with the segments reviewed in random order. `DISTRIBUTION_METRICS` is removed.
+- `ReviewCurve` holds the counts of each class, from which its scores are computed.
+- The review curves of `review_curves_*.csv` and of the JSON report have points within large bins (`sample_review_curve`), so `point` can go beyond 50.
 - `ClassPrior` requires `training_split`.
 
 ### New
 - Joint scoring of cross-validation folds: `join_fold_predictions` and `group_bootstrap_by_road_group`.
+- `evaluate_review_curve` computes `mF1` and the accuracy of a review curve at any reviewed proportions.
 
 ## 0.10.0 (2026-12-16)
 

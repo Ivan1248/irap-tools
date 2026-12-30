@@ -14,6 +14,7 @@ from irap_evaluation.evaluation import (
     select_result_attributes,
 )
 from irap_evaluation.metrics import (
+    ClassificationStatistics,
     compute_class_aurocs,
     compute_classification_metrics,
     compute_classification_statistics,
@@ -125,25 +126,29 @@ def test_first_class_scores_invalid_attribute_predictions_as_uniform_distributio
     assert result.metrics.per_attribute["maxAUROC"]["Lane width"] == pytest.approx(0.5)
 
 
-def test_only_distributions_get_the_manual_review_proportion(reference_set, predictions):
+def test_hard_predictions_get_the_manual_review_proportion(reference_set, predictions):
     assert {"aMRP90", "MRP90"} <= set(get_default_metric_names("probs"))
     hard = to_hard_predictions(predictions)
     assert hard.output_kind == "hard"
-    hard_names = evaluate_predictions(hard, reference_set).metrics.names
-    assert hard_names == get_default_metric_names("hard")
-    assert not {"aMRP90", "MRP90"} & set(hard_names)
+    hard_metrics = evaluate_predictions(hard, reference_set).metrics
+    assert hard_metrics.names == get_default_metric_names("hard")
+    assert {"aMRP90", "MRP90"} <= set(hard_metrics.names)
+    assert 0 <= hard_metrics.aggregates["aMRP90"] <= 1
 
 
-def test_manual_review_proportion_of_invalid_predictions_is_that_of_a_review_in_random_order(
+def test_manual_review_proportion_of_invalid_predictions_is_that_of_hard_predictions(
         reference_set, predictions):
     # All invalid attribute predictions have the same confidence, that of the uniform
-    # distribution.
+    # distribution, so they are in one bin and reviewed in random order, as hard predictions are.
     invalid = invalidate_attribute_predictions(predictions, "Lane width",
                                                np.zeros(predictions.num_segments, bool))
-    metrics = evaluate_predictions(invalid, reference_set).metrics.per_attribute
-    macro_f1 = metrics["mF1"]["Lane width"]
-    assert macro_f1 < 0.9
-    assert metrics["MRP90"]["Lane width"] == pytest.approx((0.9 - macro_f1) / (1 - macro_f1))
+    result = evaluate_predictions(invalid, reference_set)
+    metrics = result.metrics.per_attribute
+    assert metrics["mF1"]["Lane width"] < 0.9
+    confusion_matrix = sum_statistics(result.statistics["Lane width"]).confusion_matrix
+    hard = ClassificationStatistics(confusion_matrix)
+    assert metrics["MRP90"]["Lane width"] == pytest.approx(
+        compute_classification_metrics(hard, ["MRP90"])["MRP90"], abs=1e-12)
 
 
 def test_class_metrics(metadata, reference_set, predictions):

@@ -13,6 +13,7 @@ per bootstrap resample, so that many evaluations are computed in one vectorized 
 
 import dataclasses as dc
 import enum
+import functools
 import typing as T
 
 import numpy as np
@@ -39,8 +40,10 @@ V = T.TypeVar("V")
 U = T.TypeVar("U")
 
 #: H, the number of confidence bins of `ClassificationStatistics.confidence_histogram`. A bin has
-#: about 1 / H of the examples, which bounds the error of a manual review proportion
-#: (`compute_manual_review_proportion`) against a review in the exact order of the confidences.
+#: about 1 / H of the examples, unless many confidences are equal, and the review of the examples
+#: of a bin is simulated in random order (`compute_review_curve`). This bounds the difference of a
+#: manual review proportion (`compute_manual_review_proportion`) from that of a review in the exact
+#: order of the confidences by the proportion of the examples of the bin.
 NUM_CONFIDENCE_BINS = 50
 
 
@@ -440,16 +443,47 @@ def _select_classes(parsed: ParsedMetricName, class_set_classes: np.ndarray,
 
 @dc.dataclass(frozen=True)
 class ReviewCurve:
-    """The scores of one attribute after a simulated review (see `compute_review_curve`), at the
+    """The counts of one attribute after a simulated review (see `compute_review_curve`), at the
     H + 1 boundaries of the confidence bins: before the review, after the review of each bin, up
-    to the review of all examples.
+    to the review of all examples. `macro_f1` and `accuracy` are the scores at the boundaries,
+    and `evaluate_review_curve` computes them between the boundaries.
 
     Attributes:
         review_proportions: (..., H + 1) float64 fraction of the labeled examples that are reviewed,
             from 0 to 1.
-        macro_f1: (..., H + 1) float64 mF1 over the class set of the curve after the review,
-            which does not decrease along the curve.
-        accuracy: (..., H + 1) float64 accuracy after the review.
+        true_positives: (..., H + 1, K) int64 true positives of each class after the review.
+        false_positives: (..., H + 1, K) int64 false positives of each class after the review.
+        num_actual: (..., K) int64 labeled examples of each class.
+        class_set: The classes of mF1 (`metric_names.ClassSet`).
+    """
+
+    review_proportions: np.ndarray
+    true_positives: np.ndarray
+    false_positives: np.ndarray
+    num_actual: np.ndarray
+    class_set: ClassSet
+
+    @functools.cached_property
+    def macro_f1(self) -> np.ndarray:
+        """(..., H + 1) float64 mF1 over `class_set` after the review, which does not decrease
+        along the curve."""
+        return _compute_review_macro_f1(self.true_positives, self.false_positives,
+                                        self.num_actual[..., None, :], self.class_set)
+
+    @functools.cached_property
+    def accuracy(self) -> np.ndarray:
+        """(..., H + 1) float64 accuracy after the review."""
+        return _compute_review_accuracy(self.true_positives, self.num_actual[..., None, :])
+
+
+@dc.dataclass(frozen=True)
+class ReviewCurvePoints:
+    """The scores at points of a review curve (`sample_review_curve`).
+
+    Attributes:
+        review_proportions: (P,) float64 fraction of the labeled examples that are reviewed.
+        macro_f1: (P,) float64 mF1 after the review.
+        accuracy: (P,) float64 accuracy after the review.
     """
 
     review_proportions: np.ndarray
@@ -464,56 +498,163 @@ def _count_below_bin_boundaries(counts: np.ndarray) -> np.ndarray:
     return num_below
 
 
+def _get_review_histogram(statistics: ClassificationStatistics) -> np.ndarray:
+    """Return the (..., len(`ConfidenceKind`), K, H) confidence histogram of the review: that of
+    `statistics`, or for hard predictions all examples in bin 0, where one-hot distributions,
+    whose confidences are all 1, would be (`_assign_confidence_bins`)."""
+    if statistics.has_probabilities:
+        return statistics.confidence_histogram
+    confusion_matrix = statistics.confusion_matrix
+    correct = np.diagonal(confusion_matrix, axis1=-2, axis2=-1)
+    kind_counts = np.stack([correct, confusion_matrix.sum(-1) - correct,
+                            confusion_matrix.sum(-2) - correct], -2)
+    histogram = np.zeros((*kind_counts.shape, NUM_CONFIDENCE_BINS), dtype=kind_counts.dtype)
+    histogram[..., 0] = kind_counts
+    return histogram
+
+
+def _compute_review_macro_f1(true_positives: np.ndarray, false_positives: np.ndarray,
+                             num_actual: np.ndarray, class_set: ClassSet) -> np.ndarray:
+    """Compute mF1 over a class set from (..., K) counts of each class, which may be expected
+    counts, and so not whole numbers."""
+    num_predicted = true_positives + false_positives
+    # F1 = 2 TP / (2 TP + FN + FP), 0 for a class without true positives.
+    f1 = np.nan_to_num(_divide(2 * true_positives, num_actual + num_predicted))
+    return _compute_masked_mean(f1, _select_class_set(num_actual, num_predicted, class_set))
+
+
+def _compute_review_accuracy(true_positives: np.ndarray, num_actual: np.ndarray) -> np.ndarray:
+    """Compute the accuracy from (..., K) counts of each class, as `_compute_review_macro_f1`."""
+    return _divide(true_positives.sum(-1), num_actual.sum(-1))
+
+
 def compute_review_curve(statistics: ClassificationStatistics,
                          class_set: ClassSet = "labeled") -> ReviewCurve:
     """Simulate a review that corrects the predictions in the order of their confidence, the
     least confident first: a reviewed example is predicted as its class.
 
-    The examples of a confidence bin count as reviewed together, so the curve has a point per bin
-    boundary, and is taken as linear in the reviewed proportion between two points. A manual
-    review proportion for a target (`compute_manual_review_proportion`) therefore differs from that
-    of a review in the exact order of the confidences by at most the proportion of the examples in
-    one bin, about 1 / `NUM_CONFIDENCE_BINS` unless many confidences are equal.
+    The curve has a point per boundary of the confidence bins. Within a bin, the examples are
+    taken as reviewed in random order, and the scores between two points are computed from the
+    expected counts of such a review, which are linear in the reviewed proportion
+    (`evaluate_review_curve`). Equal confidences are in one bin (`_assign_confidence_bins`), and so
+    are all examples of hard predictions, which are reviewed in random order. Then the review does
+    not measure the confidences, only how the errors are distributed among the classes: e.g. it
+    takes fewer reviews for predictions of the majority class than for random predictions of
+    the same mF1.
 
     Args:
-        statistics: Statistics of predicted distributions, with batch dimensions `...`.
+        statistics: Statistics with batch dimensions `...`.
         class_set: The classes of mF1 (`metric_names.ClassSet`).
 
     Returns:
-        Arrays with the batch dimensions of `statistics`. Without labeled examples, they are NaN.
+        Arrays with the batch dimensions of `statistics`. Without labeled examples, the scores are
+        NaN.
+    """
+    # (..., K, H) counts of each kind.
+    correct, missed, wrongly_predicted = np.moveaxis(_get_review_histogram(statistics), -3, 0)
+    num_per_bin = correct + missed
+    num_actual = num_per_bin.sum(-1)
+    # A reviewed example of a class moves from its false negatives to its true positives, and
+    # leaves the false positives of the class that it was predicted as. (..., H + 1, K).
+    true_positives = np.swapaxes(
+        correct.sum(-1, keepdims=True) + _count_below_bin_boundaries(missed), -1, -2)
+    false_positives = np.swapaxes(wrongly_predicted.sum(-1, keepdims=True)
+                                  - _count_below_bin_boundaries(wrongly_predicted), -1, -2)
+    return ReviewCurve(
+        review_proportions=_divide(_count_below_bin_boundaries(num_per_bin.sum(-2)),
+                                   num_actual.sum(-1, keepdims=True)),
+        true_positives=true_positives.astype(np.int64),
+        false_positives=false_positives.astype(np.int64),
+        num_actual=num_actual.astype(np.int64),
+        class_set=class_set)
+
+
+def _take_bin_counts(curve: ReviewCurve, lower: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Return the (2, ..., P, K) true and false positives of each class at the lower and at the
+    upper boundary of the bins above the boundaries `lower`, (..., P) indices below H."""
+    def take(boundaries: np.ndarray) -> np.ndarray:
+        return np.stack([np.take_along_axis(counts, boundaries[..., None], -2)
+                         for counts in (curve.true_positives, curve.false_positives)])
+
+    return take(lower), take(lower + 1)
+
+
+def _evaluate_within_bins(curve: ReviewCurve, bin_counts: tuple[np.ndarray, np.ndarray],
+                          fraction: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Compute the mF1 and the accuracy, (..., P) float64, after the review of `fraction`,
+    (..., P) in [0, 1], of the examples of bins (`_take_bin_counts`) in random order: from the
+    expected counts, which are linear between the counts at the boundaries of a bin."""
+    at_lower, at_upper = bin_counts
+    true_positives, false_positives = at_lower + fraction[..., None] * (at_upper - at_lower)
+    num_actual = curve.num_actual[..., None, :]
+    return (_compute_review_macro_f1(true_positives, false_positives, num_actual, curve.class_set),
+            _compute_review_accuracy(true_positives, num_actual))
+
+
+def evaluate_review_curve(curve: ReviewCurve,
+                          review_proportions: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Compute the mF1 and the accuracy of a review curve at reviewed proportions, from the
+    expected counts of a review in random order within the bins (`compute_review_curve`).
+
+    Args:
+        review_proportions: (P,) proportions in [0, 1].
+
+    Returns:
+        mF1 and accuracy, (..., P) float64.
+    """
+    review_proportions = np.asarray(review_proportions, dtype=np.float64)
+    boundaries = curve.review_proportions
+    num_bins = boundaries.shape[-1] - 1
+    # The bin of a proportion is the one above the last boundary below it. An empty bin has equal
+    # counts at its boundaries, so the bin of a proportion at a boundary does not matter.
+    upper = np.clip((boundaries[..., None, :] < review_proportions[:, None]).sum(-1), 1, num_bins)
+    lower = upper - 1
+    at_lower, at_upper = (np.take_along_axis(boundaries, i, -1) for i in (lower, upper))
+    width = at_upper - at_lower
+    fraction = np.clip(np.where(width > 0, _divide(review_proportions - at_lower, width), 0.0),
+                       0, 1)
+    return _evaluate_within_bins(curve, _take_bin_counts(curve, lower), fraction)
+
+
+def sample_review_curve(curve: ReviewCurve) -> ReviewCurvePoints:
+    """Return the points of an unbatched review curve at its boundaries, and within each bin that
+    holds more than 2 / H of the examples, at points at most 1 / H apart, so that a curve drawn
+    linearly between the points stays close to that of `evaluate_review_curve`, also for equal
+    confidences and hard predictions, which are in one bin.
 
     Raises:
-        ValueError: For statistics of hard predictions.
+        ValueError: For a curve with batch dimensions.
     """
-    if not statistics.has_probabilities:
-        raise ValueError("The review curve needs predicted distributions, but the predictions"
-                         " are hard.")
-    # (..., K, H) counts of each kind. Below, the classes are the axis -2 of (..., K, H + 1).
-    correct, missed, wrongly_predicted = (
-        statistics.confidence_histogram[..., kind, :, :]
-        for kind in (ConfidenceKind.CORRECT, ConfidenceKind.MISSED,
-                     ConfidenceKind.WRONGLY_PREDICTED))
-    num_per_bin = correct + missed
-    num_actual = num_per_bin.sum(-1, keepdims=True)
-    # A reviewed example of a class moves from its false negatives to its true positives, and
-    # leaves the false positives of the class that it was predicted as.
-    true_positives = correct.sum(-1, keepdims=True) + _count_below_bin_boundaries(missed)
-    false_positives = (wrongly_predicted.sum(-1, keepdims=True)
-                       - _count_below_bin_boundaries(wrongly_predicted))
-    num_predicted = true_positives + false_positives
-    # F1 = 2 TP / (2 TP + FN + FP), 0 for a class without true positives.
-    f1 = np.nan_to_num(_divide(2 * true_positives, num_actual + num_predicted))
-    is_averaged = _select_class_set(num_actual, num_predicted, class_set)
-    num_examples = num_actual.sum(-2)
-    return ReviewCurve(
-        review_proportions=_divide(_count_below_bin_boundaries(num_per_bin.sum(-2)), num_examples),
-        macro_f1=_compute_masked_mean(f1, is_averaged, axis=-2),
-        accuracy=_divide(true_positives.sum(-2), num_examples))
+    if curve.review_proportions.ndim != 1:
+        raise ValueError(f"Expected an unbatched curve, got the batch shape"
+                         f" {curve.review_proportions.shape[:-1]}.")
+    boundaries = curve.review_proportions
+    num_bins = len(boundaries) - 1
+    widths = np.nan_to_num(np.diff(boundaries))
+    num_steps = np.where(widths > 2 / num_bins, np.ceil(widths * num_bins), 1).astype(np.int64)
+    proportions = np.concatenate(
+        [*(np.linspace(boundaries[b], boundaries[b + 1], n, endpoint=False)
+           for b, n in enumerate(num_steps)), boundaries[-1:]])
+    return ReviewCurvePoints(proportions, *evaluate_review_curve(curve, proportions))
+
+
+#: The number of bisection steps of `compute_manual_review_proportion`, which locate the reviewed
+#: fraction of a bin to 2^-40 ≈ 1e-12.
+_NUM_REVIEW_BISECTION_STEPS = 40
 
 
 def compute_manual_review_proportion(curve: ReviewCurve, target_macro_f1: float) -> np.ndarray:
     """Compute the manual review proportion: the smallest reviewed proportion at which the mF1 of
-    a review curve reaches a target, linear between the points of the curve.
+    a review curve reaches a target, with the mF1 between the boundaries of the bins computed
+    from the expected counts of a review in random order within the bin
+    (`evaluate_review_curve`).
+
+    The mF1 of the expected counts does not decrease within a bin, as the F1 of each class does
+    not, so the proportion is found by bisection. With the class set 'labeled_or_predicted', a
+    class that is only predicted leaves the set at the end of the bin that holds its last false
+    positive, so the proportion can be at the end of that bin.
+    `docs/evaluation.md#manual-review-proportion` compares the proportion with those of reviews
+    in random order and in the exact order of the confidences.
 
     Returns:
         (...,) float64, 0 where mF1 reaches the target without a review, and NaN where the curve
@@ -521,19 +662,25 @@ def compute_manual_review_proportion(curve: ReviewCurve, target_macro_f1: float)
     """
     is_reached = curve.macro_f1 >= target_macro_f1  # False for NaN.
     first_reached = is_reached.argmax(-1)[..., None]
-    before = np.maximum(first_reached - 1, 0)
-
-    def take(values, indices):
-        return np.take_along_axis(values, indices, -1)[..., 0]
-
-    f1_before = take(curve.macro_f1, before)
-    proportion_before = take(curve.review_proportions, before)
-    f1_increase = take(curve.macro_f1, first_reached) - f1_before
+    # The bin below the first boundary that reaches the target. It is not empty, as the counts,
+    # and so mF1, at the boundaries of an empty bin are equal.
+    lower = np.maximum(first_reached - 1, 0)
+    bin_counts = _take_bin_counts(curve, lower)
+    # mF1 reaches the target at the end of the bin, so the end of the interval stays where it is
+    # reached, also where 'labeled_or_predicted' makes it reach the target only there.
+    low, high = np.zeros(lower.shape), np.ones(lower.shape)
+    for _ in range(_NUM_REVIEW_BISECTION_STEPS):
+        middle = (low + high) / 2
+        macro_f1, _ = _evaluate_within_bins(curve, bin_counts, middle)
+        is_middle_reached = macro_f1 >= target_macro_f1
+        low = np.where(is_middle_reached, low, middle)
+        high = np.where(is_middle_reached, middle, high)
+    proportions = curve.review_proportions
+    proportion_before, proportion_after = (np.take_along_axis(proportions, i, -1)[..., 0]
+                                           for i in (lower, first_reached))
     # Where the first point of the curve reaches the target, both points are that point, and
     # the proportion is its proportion, 0.
-    fraction = np.where(f1_increase > 0, _divide(target_macro_f1 - f1_before, f1_increase), 0.0)
-    proportion = proportion_before + fraction * (take(curve.review_proportions, first_reached)
-                                                 - proportion_before)
+    proportion = proportion_before + high[..., 0] * (proportion_after - proportion_before)
     return np.where(is_reached.any(-1), proportion, np.nan)
 
 
@@ -583,13 +730,14 @@ def compute_classification_metrics(
                              f" metrics of unbatched statistics.")
         base_metrics[CLASS_AUROC_METRIC] = np.asarray(class_aurocs)
     num_predicted = statistics.confusion_matrix.sum(-2)
-    class_set_to_review_curve: dict[ClassSet, ReviewCurve] = {}
+    # The counts of a review curve do not depend on its class set, so they are computed once.
+    review_class_sets = {p.class_set for p in parsed if parse_review_target(p.base) is not None}
+    review_curve = compute_review_curve(statistics) if review_class_sets else None
+    class_set_to_review_curve = {class_set: dc.replace(review_curve, class_set=class_set)
+                                 for class_set in review_class_sets}
 
     def select(p: ParsedMetricName) -> np.ndarray:
         if (review_target := parse_review_target(p.base)) is not None:
-            if p.class_set not in class_set_to_review_curve:
-                class_set_to_review_curve[p.class_set] = compute_review_curve(statistics,
-                                                                              p.class_set)
             return compute_manual_review_proportion(class_set_to_review_curve[p.class_set],
                                                     review_target)
         if p.base not in CLASS_SELECTION_METRICS:

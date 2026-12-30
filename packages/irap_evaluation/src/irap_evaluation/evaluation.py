@@ -73,17 +73,15 @@ def select_evaluated_attributes(evaluation_set: EvaluationSet) -> tuple[str, ...
 
 def get_default_metric_names(output_kind: OutputKind) -> tuple[str, ...]:
     """Return the metrics that `evaluate_predictions` computes by default: the iRAP protocol
-    (`metric_names.get_irap_metric_names`) for the output kind, and for 'probs' also the
-    attribute average of the manual review proportion
-    (`metric_names.MANUAL_REVIEW_PROPORTION_METRIC`). Each average is followed by its per-attribute
-    value (`metric_names.add_per_attribute_metric_names`), so that
+    (`metric_names.get_irap_metric_names`) for the output kind, and the attribute average of the
+    manual review proportion (`metric_names.MANUAL_REVIEW_PROPORTION_METRIC`). Each average is
+    followed by its per-attribute value (`metric_names.add_per_attribute_metric_names`), so that
     `metrics.select_metric_attributes` can average the metrics over a subset of the attributes."""
     names = get_irap_metric_names(output_kind=output_kind)
     averages = [n for n in names if parse_metric_name(n).is_attribute_aggregate]
-    if output_kind == "probs":
-        averages.append(get_attribute_average_name(MANUAL_REVIEW_PROPORTION_METRIC))
     return add_per_attribute_metric_names(
-        (*averages, *(n for n in names if not parse_metric_name(n).is_attribute_aggregate)))
+        (*averages, get_attribute_average_name(MANUAL_REVIEW_PROPORTION_METRIC),
+         *(n for n in names if not parse_metric_name(n).is_attribute_aggregate)))
 
 
 def check_metric_names(metric_names: T.Iterable[str], output_kind: OutputKind) -> None:
@@ -388,10 +386,6 @@ def compute_class_metrics(result: EvaluationResult,
 
 def compute_review_curves(result: EvaluationResult) -> dict[str, ReviewCurve]:
     """Compute the review curve of each attribute of `result` (`metrics.compute_review_curve`)
-    from its statistics, with mF1 over the labeled classes.
-
-    Raises:
-        ValueError: For hard predictions.
-    """
+    from its statistics, with mF1 over the labeled classes."""
     return {attr: compute_review_curve(sum_statistics(result.statistics[attr]))
             for attr in result.attributes}

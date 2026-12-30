@@ -90,16 +90,17 @@ def test_a_method_has_no_resampled_values_of_metrics_that_it_lacks(worker, metho
     attributes = method_to_models["a"][0].scores.attributes
     row_a, row_hard = (compute_method_scores(n, method_to_models[n], attributes)
                        for n in ("a", "hard"))
-    for metric_name in ("NLL", "MRP90"):
-        names = get_per_attribute_table_metric_names(ie.get_attribute_average_name(metric_name))
-        assert worker.get_method_resamples(row_a, names).names == (
-            ie.get_attribute_average_name(metric_name), metric_name)
-        hard_resamples = worker.get_method_resamples(row_hard, names)
-        assert hard_resamples.names == ()
-        differences, errors = compare_with_reference(
-            [row_a, row_hard], {"a": worker.get_method_resamples(row_a, names),
-                                "hard": hard_resamples}, row_a, worker.settings.confidence)
-        assert errors == [] and differences["hard"].names == ()
+    names = get_per_attribute_table_metric_names("aNLL")
+    assert worker.get_method_resamples(row_a, names).names == ("aNLL", "NLL")
+    hard_resamples = worker.get_method_resamples(row_hard, names)
+    assert hard_resamples.names == ()
+    differences, errors = compare_with_reference(
+        [row_a, row_hard], {"a": worker.get_method_resamples(row_a, names),
+                            "hard": hard_resamples}, row_a, worker.settings.confidence)
+    assert errors == [] and differences["hard"].names == ()
+    # Hard predictions have the manual review proportion, reviewed in random order.
+    names = get_per_attribute_table_metric_names("aMRP90")
+    assert worker.get_method_resamples(row_hard, names).names == ("aMRP90", "MRP90")
 
 
 def test_get_comparison_error(method_to_models):

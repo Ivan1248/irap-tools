@@ -19,6 +19,8 @@ from irap_evaluation.metrics import (
     compute_manual_review_proportion,
     compute_multi_attribute_metrics,
     compute_review_curve,
+    evaluate_review_curve,
+    sample_review_curve,
     select_metric_attributes,
     sum_statistics,
 )
@@ -222,11 +224,31 @@ def test_expected_calibration_error_of_calibrated_confidences_is_small():
 
 def test_hard_statistics_refuse_metrics_of_distributions():
     stats = compute_classification_statistics(np.array([0, 1]), np.array([0, 0]), 2)
-    for name in ["NLL", "ECE", MANUAL_REVIEW_PROPORTION_METRIC, "nc_{cNLL>1}"]:
+    for name in ["NLL", "ECE", "nc_{cNLL>1}"]:
         with pytest.raises(ValueError, match="hard"):
             compute_classification_metrics(stats, [name])
-    with pytest.raises(ValueError, match="hard"):
-        compute_review_curve(stats)
+
+
+def test_review_of_hard_predictions_is_that_of_one_hot_distributions():
+    rng = np.random.default_rng(3)
+    targets = rng.integers(0, 3, size=200)
+    predicted = np.where(rng.random(200) < 0.7, targets, rng.integers(0, 3, size=200))
+    hard = compute_classification_statistics(targets, predicted, 3)
+    # One-hot distributions all have the confidence 1, so they are in one bin.
+    one_hot = compute_classification_statistics(targets, predicted, 3,
+                                                probs=np.eye(3)[predicted])
+    for class_set in ("labeled", "labeled_or_predicted", "all"):
+        hard_curve = compute_review_curve(hard, class_set)
+        one_hot_curve = compute_review_curve(one_hot, class_set)
+        for field in dc.fields(hard_curve):
+            np.testing.assert_array_equal(getattr(hard_curve, field.name),
+                                          getattr(one_hot_curve, field.name))
+    names = [MANUAL_REVIEW_PROPORTION_METRIC, f"{MANUAL_REVIEW_PROPORTION_METRIC}_lp"]
+    hard_metrics = compute_classification_metrics(hard, names)
+    one_hot_metrics = compute_classification_metrics(one_hot, names)
+    for name in names:
+        assert 0 < hard_metrics[name] < 1
+        assert hard_metrics[name] == one_hot_metrics[name]
 
 
 def _compute_statistics_of_confidences(targets, predicted_indices, confidences, num_classes=2):
@@ -260,25 +282,130 @@ def test_review_curve_by_hand():
         curve.macro_f1[indices],
         [(16 / 18) / 2] * 2 + [f1_after_one_correction] * 2 + [1] * 7)
     np.testing.assert_allclose(curve.accuracy[indices], [0.8] * 2 + [0.9] * 2 + [1] * 7)
-    # mF1 reaches 0.9 between the reviewed proportions 0.3 and 0.4.
-    expected = 0.3 + 0.1 * (0.9 - f1_after_one_correction) / (1 - f1_after_one_correction)
-    assert compute_manual_review_proportion(curve, 0.9) == pytest.approx(expected)
-    assert _compute_manual_review_proportion_metric(statistics) == pytest.approx(expected)
+    # mF1 reaches 0.9 between the reviewed proportions 0.3 and 0.4, in the bin of the second
+    # example of class 1. After the review of the expected fraction u of it, class 1 has 1 + u
+    # true positives of 2 examples, and class 0 the false positives 1 - u.
+    proportion = compute_manual_review_proportion(curve, 0.9)
+    assert 0.3 < proportion < 0.4
+    fraction = (proportion - 0.3) / 0.1
+    assert (2 * (1 + fraction) / (3 + fraction) + 16 / (17 - fraction)) / 2 == pytest.approx(0.9)
+    assert _compute_manual_review_proportion_metric(statistics) == pytest.approx(proportion)
     assert compute_manual_review_proportion(curve, 0.4) == 0
     assert compute_manual_review_proportion(curve, 1) == pytest.approx(0.4)
+    # Between the points, the scores are those of the expected counts.
+    macro_f1, accuracy = evaluate_review_curve(curve, [proportion, 0.35])
+    assert macro_f1[0] == pytest.approx(0.9)
+    assert accuracy[1] == pytest.approx(0.95)
+    np.testing.assert_allclose(evaluate_review_curve(curve, curve.review_proportions)[0],
+                               curve.macro_f1)
 
 
-def test_manual_review_proportion_of_equal_confidences_is_that_of_a_review_in_random_order():
-    # 2 of 10 examples are wrong: mF1 is ((12 / 14) + (4 / 6)) / 2 before the review.
+def test_manual_review_proportion_of_equal_confidences_is_that_of_expected_counts():
+    # 2 of 10 examples are wrong: mF1 is ((12 / 14) + (4 / 6)) / 2 before the review. After the
+    # review of the proportion r in random order, class 0 has the expected false positives
+    # 2 (1 - r), and class 1 the true positives 2 + 2r, so mF1 is
+    # (12 / (14 - 2r) + (4 + 4r) / (6 + 2r)) / 2, which reaches 0.9 at r = 0.542487, not at
+    # (0.9 - mF1) / (1 - mF1) = 0.58 of a line between the reviewed proportions 0 and 1.
     statistics = _compute_statistics_of_confidences(
         targets=[0] * 6 + [1] * 4, predicted_indices=[0] * 6 + [1, 1, 0, 0],
         confidences=[1.0] * 10)
-    macro_f1 = (12 / 14 + 4 / 6) / 2
     metrics = compute_classification_metrics(statistics,
                                              ["mF1", MANUAL_REVIEW_PROPORTION_METRIC])
-    assert metrics["mF1"] == pytest.approx(macro_f1)
-    assert metrics[MANUAL_REVIEW_PROPORTION_METRIC] == pytest.approx(
-        (0.9 - macro_f1) / (1 - macro_f1))
+    assert metrics["mF1"] == pytest.approx((12 / 14 + 4 / 6) / 2)
+    proportion = metrics[MANUAL_REVIEW_PROPORTION_METRIC]
+    assert (12 / (14 - 2 * proportion) + (4 + 4 * proportion) / (6 + 2 * proportion)) / 2 \
+        == pytest.approx(0.9)
+    assert proportion == pytest.approx(0.542487, abs=1e-6)
+
+
+def test_manual_review_proportion_of_the_class_prior():
+    # All 100 examples are predicted as class 0, with one confidence. After the review of the
+    # proportion r, class 0 has the expected false positives 30 (1 - r), and class 1 the true
+    # positives 30 r.
+    statistics = _compute_statistics_of_confidences(
+        targets=[0] * 70 + [1] * 30, predicted_indices=[0] * 100, confidences=[0.7] * 100)
+    proportion = compute_classification_metrics(statistics, ["MRP80"])["MRP80"]
+    assert (140 / (140 + 30 * (1 - proportion)) + 2 * proportion / (1 + proportion)) / 2 \
+        == pytest.approx(0.8)
+
+
+def test_manual_review_proportion_of_equal_confidences_is_close_to_that_of_a_simulated_review():
+    # The classes have at least 150 examples, so that the mF1 of the expected counts is close to
+    # the expected mF1, and the manual review proportion to its expectation over review orders.
+    confusion_matrix = np.array([[1300, 60, 40], [80, 340, 30], [30, 20, 100]])
+    targets, predicted = (np.repeat(i, confusion_matrix.ravel())
+                          for i in np.indices(confusion_matrix.shape).reshape(2, -1))
+    statistics = compute_classification_statistics(targets, predicted, 3)
+    target_macro_f1 = 0.9
+    proportion = compute_classification_metrics(statistics, ["MRP90"])["MRP90"]
+
+    rng = np.random.default_rng(0)
+    num_examples = len(targets)
+    true_positives_before = np.diagonal(confusion_matrix)
+    false_positives_before = confusion_matrix.sum(0) - true_positives_before
+    first_reached = []
+    for _ in range(400):
+        order = rng.permutation(num_examples)
+        order_targets, order_predicted = targets[order], predicted[order]
+        is_wrong = order_targets != order_predicted
+        # A reviewed wrong example adds a true positive of its class and removes a false
+        # positive of its predicted class. Row k: after the review of k examples.
+        corrected, removed = np.zeros((2, num_examples + 1, 3))
+        steps = np.arange(1, num_examples + 1)[is_wrong]
+        corrected[steps, order_targets[is_wrong]] = 1
+        removed[steps, order_predicted[is_wrong]] = 1
+        true_positives = true_positives_before + corrected.cumsum(0)
+        false_positives = false_positives_before - removed.cumsum(0)
+        macro_f1 = (2 * true_positives / (confusion_matrix.sum(1) + true_positives
+                                          + false_positives)).mean(1)
+        first_reached.append(np.argmax(macro_f1 >= target_macro_f1) / num_examples)
+    assert abs(proportion - np.mean(first_reached)) < 2e-3
+
+
+def test_manual_review_proportion_with_a_class_that_is_only_predicted():
+    # Class 2 is predicted once, wrongly. With equal confidences, its expected false positives
+    # are only 0 when the review is complete, so with 'labeled_or_predicted' it counts with F1 0
+    # until then, and mF1 reaches 0.9 only at the end of the bin.
+    statistics = _compute_statistics_of_confidences(
+        targets=[0] * 8 + [1] * 2, predicted_indices=[0] * 7 + [2, 1, 1], confidences=[1.0] * 10,
+        num_classes=3)
+    metrics = compute_classification_metrics(statistics, ["MRP90", "MRP90_lp"])
+    assert metrics["MRP90_lp"] == pytest.approx(1)
+    assert metrics["MRP90"] < 1
+    grid = np.linspace(0, 1, 101)
+    class_set_to_macro_f1 = {}
+    for class_set in ("labeled", "labeled_or_predicted", "all"):
+        macro_f1, accuracy = evaluate_review_curve(compute_review_curve(statistics, class_set),
+                                                   grid)
+        assert (np.diff(macro_f1) >= 0).all() and (np.diff(accuracy) >= 0).all()
+        class_set_to_macro_f1[class_set] = macro_f1
+    lp_macro_f1 = class_set_to_macro_f1["labeled_or_predicted"]
+    assert lp_macro_f1[-2] < 2 / 3 and lp_macro_f1[-1] == 1
+
+
+def test_sampled_review_curve_of_equal_confidences_has_points_within_the_bin():
+    statistics = _compute_statistics_of_confidences(
+        targets=[0] * 70 + [1] * 30, predicted_indices=[0] * 100, confidences=[0.7] * 100)
+    curve = compute_review_curve(statistics)
+    points = sample_review_curve(curve)
+    proportions = points.review_proportions
+    assert np.diff(proportions).max() <= 1 / NUM_CONFIDENCE_BINS + 1e-12
+    assert proportions[0] == 0 and proportions[-1] == 1
+    # The curve drawn linearly between the points reaches 0.8 close to the manual review
+    # proportion.
+    proportion = compute_manual_review_proportion(curve, 0.8)
+    assert np.interp(proportion, proportions, points.macro_f1) == pytest.approx(0.8, abs=2e-3)
+    np.testing.assert_allclose(points.accuracy, 0.7 + 0.3 * proportions)
+    # With distinct confidences, each bin holds 1 / H of the examples, and the points are those of
+    # the boundaries.
+    rng = np.random.default_rng(1)
+    num_examples = 10 * NUM_CONFIDENCE_BINS
+    distinct = compute_review_curve(_compute_statistics_of_confidences(
+        targets=rng.integers(0, 2, num_examples), predicted_indices=np.zeros(num_examples, int),
+        confidences=rng.permutation(np.linspace(0.5, 1, num_examples))))
+    distinct_points = sample_review_curve(distinct)
+    np.testing.assert_array_equal(distinct_points.review_proportions, distinct.review_proportions)
+    np.testing.assert_allclose(distinct_points.macro_f1, distinct.macro_f1)
 
 
 def test_review_curves_of_the_class_sets_with_classes_that_are_only_predicted():
