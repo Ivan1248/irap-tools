@@ -139,6 +139,8 @@ irap_evaluation_server/
 
 Import an optional dependency (an extra, such as `torch`, `report` or `viewer`) only in the modules that need it, so that the rest of the package works without it. `import irap_data` does not import PyTorch or Matplotlib.
 
+A release increments the minor version, e.g. 0.3.0 to 0.4.0, if it has breaking changes or big new features, and otherwise the patch version, e.g. 0.3.0 to 0.3.1. For a library, a breaking change is a change of its API that can break code that uses it. For an application, it is a change that needs an action of an operator, such as a change of the configuration or a manual step on the host.
+
 ---
 
 ## 3. Module design
