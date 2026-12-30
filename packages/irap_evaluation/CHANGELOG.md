@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.11.0 (2026-12-30)
 
-Requires the unreleased irap_data.
+Requires irap_data 0.13.0.
 
 ### Breaking changes
 - **The manual review proportion `MRP<NN>` reviews the segments of a confidence bin in random order**, so it changes for every `probs` file, most for equal confidences.
