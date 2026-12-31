@@ -67,6 +67,7 @@ from ..view_defaults import ViewDefaults
 #: Plural for the model-compatible sets, since each method is scored on its own.
 _EVALUATION_SET_LABELS = {**EVALUATION_SET_LABELS,
                           ie.MODEL_COMPATIBLE_SET_NAME: "Model-compatible sets"}
+_LOADING_TEXT = "Loading the scores…"
 
 
 @dc.dataclass(frozen=True)
@@ -398,7 +399,7 @@ async def _create_scores(dataset_contexts: T.Mapping[str, DatasetContext], worke
     @ui.refreshable
     def show_table(content: _ScoresContent | None) -> None:
         if content is None:
-            ui.label("Loading the scores…").classes("muted")
+            ui.label(_LOADING_TEXT).classes("muted")
             return
         shown_view, split_scorings, subset = content.view, content.split_scorings, content.subset
         title = (f"{shown_view.dataset}/{shown_view.split},"
@@ -428,6 +429,12 @@ async def _create_scores(dataset_contexts: T.Mapping[str, DatasetContext], worke
                              for i in split_scorings.scorings.pending_ids])
 
     latest_updates = LatestUpdates()
+    client = ui.context.client
+    with ui.element("section").classes("panel") as loading_panel:
+        ui.label(_LOADING_TEXT).classes("muted")
+    # The page is sent first, since loading the scorings can take longer than NiceGUI waits for a
+    # page, e.g. while the worker scores or computes evaluation sets.
+    await client.connected()
     initial_scorings = await run.io_bound(_load_split_scorings, worker, view)
     if initial_scorings is None:  # The server is stopping.
         return
@@ -440,6 +447,9 @@ async def _create_scores(dataset_contexts: T.Mapping[str, DatasetContext], worke
                                                  view.split)
         if set_to_num_segments is None:  # The server is stopping.
             return
+    if client.is_deleted:  # The user has left the page while the scorings were loaded.
+        return
+    loading_panel.delete()
     with ui.element("section").classes("panel"):
         with ui.element("div").classes("form-row"):
             # Another dataset has other methods, and another evaluation set other models.

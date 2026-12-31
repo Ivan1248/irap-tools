@@ -67,7 +67,7 @@ def _create_update_status(updates: ServerUpdates) -> T.Callable[[], None]:
                       f" (checked {format_utc_time(available.checked_at)})")
         create_key_values({"Running version": running_label, "Newest release": newest})
         if is_requested:
-            ui.label("An update is requested. The host starts it within seconds.").classes("busy")
+            ui.label("An update is requested. It should start within seconds.").classes("busy")
         if update is not None:
             ui.label("Last update").classes("subsection-title")
             create_key_values(_get_update_rows(update))
